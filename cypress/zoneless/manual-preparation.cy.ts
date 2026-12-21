@@ -1,3 +1,5 @@
+import { activeLogin, browserSession } from '../support/browser-session';
+
 import type { VariableCoverageOverviewDto } from '../../api-dto/coding/coding-coverage.dto';
 
 const variables = [
@@ -559,7 +561,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.window().then(win => {
       const key = 'coding-job-definition-active-state';
       win.sessionStorage.setItem(`coding-box-session-recovery:${key}`, JSON.stringify({
-        key, version: 1, createdAt: Date.now(), expiresAt: Date.now() + 60_000,
+        key, version: 1, ownerId: JSON.stringify(['https://issuer.example', 'e2e-user']), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
         data: {
           workspaceId: 5, mode: 'definition', isEdit: false,
           formValue: { name: 'Recovered workflow draft', durationSeconds: 30, maxCodingCases: 4 },
@@ -1312,6 +1314,34 @@ describe('Zoneless manual preparation workflows', () => {
     cy.get('coding-box-coding-job-bulk-creation-dialog').should('not.exist');
     cy.get('mat-snack-bar-container').should('not.exist');
     cy.then(() => { expect(creates).to.equal(1); });
+  });
+
+  it('restores a training draft after another browser document expires the shared session', () => {
+    setup();
+    openManual();
+    openTraining();
+    const label = '[formControlName="trainingLabel"]';
+    cy.get('@training').find(label).type('Entwurf zur Kodierschulung');
+    cy.window().then(win => {
+      const sibling = win.document.createElement('iframe');
+      win.document.body.appendChild(sibling);
+      const storage = sibling.contentWindow!.localStorage;
+      storage.removeItem(activeLogin);
+      sibling.remove();
+    });
+    cy.get('.reauthentication-hint').should('be.visible');
+    cy.get('coding-box-coder-training').should('not.exist');
+    cy.intercept('GET', '**/api/auth/login?*', req => {
+      const redirect = new URL(new URL(req.url).searchParams.get('redirect_uri')!);
+      expect(redirect.hash).to.equal('#/workspace-admin/5/coding/manual');
+      redirect.searchParams.set('auth_code', 'training-recovery');
+      req.redirect(redirect.href);
+    });
+    cy.intercept('POST', '**/api/auth/exchange', req => {
+      req.reply(browserSession('e2e-user', 'e2e-user'));
+    });
+    cy.get('.login-button').click();
+    cy.get('coding-box-coder-training').find(label).should('have.value', 'Entwurf zur Kodierschulung');
   });
 });
 

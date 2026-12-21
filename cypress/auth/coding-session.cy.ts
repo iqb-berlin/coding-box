@@ -1,3 +1,4 @@
+import { activeLogin, sessionHeaders } from '../support/browser-session';
 import { AUTH_SESSION_WARNING_DELAY_MS } from '../../apps/frontend/src/app/core/services/auth-session.config';
 
 type CodingSetup = {
@@ -13,7 +14,7 @@ type CodingSetup = {
 
 describe('real Keycloak coding session', () => {
   let setup: CodingSetup;
-  let accessToken: string;
+  let loginRevision: string;
 
   beforeEach(() => {
     cy.task('coding:cleanup', null, { log: false, timeout: 180_000 });
@@ -53,7 +54,8 @@ describe('real Keycloak coding session', () => {
     );
     cy.wait('@loginToken').then(({ response }) => {
       expect(response?.statusCode).to.equal(200);
-      accessToken = response?.body.access_token;
+      loginRevision = response?.body.revision;
+      expect(response?.body).not.to.have.any.keys('access_token', 'id_token', 'refresh_token');
     });
     cy.wait('@authData', { log: false })
       .its('response.statusCode')
@@ -61,12 +63,20 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-home').should('be.visible');
     cy.window().then((win) => {
       expect('Zone' in win).to.equal(!setup.zoneless);
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'access_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.be.null;
+      }
+    });
+    cy.then(() => cy.getCookie(`__Host-coding-box-${loginRevision}`, { log: false })).should(cookie => {
+      expect(cookie?.httpOnly).to.equal(true);
+      expect(cookie?.secure).to.equal(true);
+      expect(cookie?.sameSite).to.equal('lax');
     });
     cy.then(() =>
       cy.request({
         method: 'POST',
         url: `${setup.apiUrl}/api/wsg-admin/workspace/${setup.workspaceId}/coding-job/${setup.codingJobId}/start`,
-        headers: { authorization: `Bearer ${accessToken}` },
+        headers: sessionHeaders(loginRevision),
         log: false,
         failOnStatusCode: false
       })
@@ -94,7 +104,7 @@ describe('real Keycloak coding session', () => {
     return cy.window({ log: false }).then(win => cy.request({
       method,
       url: `${setup.apiUrl}/api/wsg-admin/workspace/${setup.workspaceId}/coding-job/${setup.codingJobId}/${suffix}`,
-      headers: { authorization: `Bearer ${win.localStorage.getItem('auth_token')}` },
+      headers: sessionHeaders(win.localStorage.getItem(activeLogin)!),
       body, log: false
     }));
   }
@@ -121,11 +131,8 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-code-selector [data-code-id="1"]').click();
     cy.intercept('POST', '**/coding-job/*/notes', (request) => {
       if (request.body.notes === 'Persisted live note') {
-        const bearer = String(request.headers.authorization).split(' ')[1];
-        const payload = JSON.parse(Cypress.Buffer.from(bearer.split('.')[1], 'base64').toString());
-        expect(payload.iss, 'coding write uses the provider session').to.equal(
-          new URL('/realms/coding-e2e', setup.keycloakUrl).toString()
-        );
+        expect(request.headers.authorization).to.equal(undefined);
+        expect(request.headers['x-coding-box-revision']).to.equal(loginRevision);
         request.alias = 'persistedNote';
       }
     });
@@ -205,8 +212,7 @@ describe('real Keycloak coding session', () => {
     cy.tick(AUTH_SESSION_WARNING_DELAY_MS);
     cy.get('.session-expiry-warning').should('be.visible');
     cy.clock().then(clock => clock.restore());
-    cy.window().then(win => win.localStorage.removeItem('auth_token'));
-    cy.intercept('POST', '**/api/auth/refresh').as('extendSession');
+    cy.intercept('POST', '**/api/auth/session').as('extendSession');
     cy.get('.session-expiry-warning button').click();
     cy.wait('@extendSession').its('response.statusCode').should('eq', 200);
     cy.get('.session-expiry-warning').should('not.exist');
@@ -225,11 +231,23 @@ describe('real Keycloak coding session', () => {
     });
     cy.task('coding:set-provider-available', false, { log: false });
     cy.window().then(win => {
-      refreshBeforeOutage = win.localStorage.getItem('refresh_token');
-      win.localStorage.removeItem('auth_token');
+      refreshBeforeOutage = win.localStorage.getItem(activeLogin);
     });
-    cy.intercept('POST', '**/api/auth/refresh').as('providerOutage');
-    cy.get('coding-box-code-selector textarea').clear().type('Provider outage draft').blur();
+    // Let the first request fail against the paused provider. A focus event or
+    // pending save may start a retry before Cypress can click the button.
+    let release!: () => void;
+    const retry = new Cypress.Promise<void>(resolve => { release = resolve; });
+    let firstCheck = true;
+    cy.intercept('POST', '**/api/auth/session', req => {
+      if (firstCheck) {
+        firstCheck = false;
+        req.continue();
+        return;
+      }
+      return retry.then(() => { req.continue(); });
+    }).as('providerOutage');
+    cy.window().then(win => win.dispatchEvent(new Event('focus')));
+    cy.get('coding-box-code-selector textarea').clear().type('Provider outage draft');
     cy.wait('@providerOutage').then(({ response }) => {
       expect(response?.statusCode).to.equal(503);
       expect(response?.body.code).to.equal('provider-unavailable');
@@ -237,12 +255,13 @@ describe('real Keycloak coding session', () => {
     cy.get('.auth-refresh-unavailable').should('be.visible');
     cy.get('.re-authentication').should('not.exist');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.equal(refreshBeforeOutage);
+      expect(win.localStorage.getItem(activeLogin)).to.equal(refreshBeforeOutage);
       expect(outageNoteWrites, 'protected write was held back').to.equal(0);
     });
     cy.get('coding-box-code-selector textarea').should('have.value', 'Provider outage draft');
-    cy.get('.auth-refresh-unavailable button').click();
     cy.task('coding:set-provider-available', true, { log: false });
+    cy.get('.auth-refresh-unavailable button').click();
+    cy.then(release);
     cy.wait('@outageNote').its('response.statusCode').should('eq', 201);
     cy.get('.auth-refresh-unavailable').should('not.exist');
     cy.reload();
@@ -312,14 +331,14 @@ describe('real Keycloak coding session', () => {
 
     let holdRevokedRefresh = true;
     const revokedRefreshReleases: (() => void)[] = [];
-    cy.intercept('POST', '**/api/auth/refresh', request => {
+    cy.intercept('POST', '**/api/auth/session', request => {
       if (!holdRevokedRefresh) return;
       request.alias = 'expiredRefresh';
       return new Promise<void>(resolve => {
         revokedRefreshReleases.push(() => { request.continue(); resolve(); });
       });
     });
-    cy.window().then(win => win.localStorage.removeItem('auth_token'));
+    cy.window().then(win => win.dispatchEvent(new Event('focus')));
     cy.get('coding-box-code-selector textarea').then((textarea) => {
       const field = textarea[0] as HTMLTextAreaElement;
       if (!field.disabled) {
@@ -345,7 +364,7 @@ describe('real Keycloak coding session', () => {
       expect(response?.statusCode).to.equal(401);
       expect(response?.body.code).to.equal('session-invalid');
     });
-    cy.get('.re-authentication button', { timeout: 60_000 }).should(
+    cy.get('.reauthentication-hint', { timeout: 60_000 }).should(
       'be.visible'
     );
     cy.window().then((win) => {
@@ -362,7 +381,7 @@ describe('real Keycloak coding session', () => {
     cy.then(() => {
       failNotes = false;
     });
-    cy.get('.re-authentication button').click();
+    cy.get('.login-button').click();
     cy.origin(
       setup.keycloakUrl,
       { args: { username: setup.username, password: setup.password } },
@@ -392,19 +411,11 @@ describe('real Keycloak coding session', () => {
   });
 
   it('shows a real backend 401 after a successful provider login without discarding the refresh session', () => {
-    cy.intercept('POST', '**/api/auth/exchange', request => {
-      request.continue(response => {
-        // Keep the provider login real, then invalidate the signature in transit.
-        // The future expiry prevents proactive refresh from replacing this token.
-        const [header, encoded, signature] = response.body.access_token.split('.');
-        const payload = JSON.parse(Cypress.Buffer.from(encoded, 'base64').toString());
-        payload.exp = Math.floor(Date.now() / 1000) + 3600;
-        const changed = Cypress.Buffer.from(JSON.stringify(payload)).toString('base64')
-          .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        response.body.access_token = `${header}.${changed}.${signature}`;
-      });
-    }).as('providerLogin');
-    cy.intercept('GET', '**/api/auth-data*').as('rejectedBootstrap');
+    cy.intercept('POST', '**/api/auth/exchange').as('providerLogin');
+    cy.intercept('GET', '**/api/auth-data*', request => {
+      // Only the bootstrap request lacks the matching cookie. Keep the actual login valid.
+      request.headers['x-coding-box-revision'] = 'a'.repeat(22);
+    }).as('rejectedBootstrap');
     cy.visit('/');
     cy.get('.login-button').click();
     cy.origin(setup.keycloakUrl, { args: { username: setup.username, password: setup.password } },
@@ -418,7 +429,7 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Backend hat den Zugriff abgelehnt');
     cy.get('.reauthentication-hint').should('not.exist');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.be.a('string').and.not.be.empty;
+      expect(win.localStorage.getItem(activeLogin)).to.be.a('string').and.not.be.empty;
     });
   });
 
@@ -448,6 +459,9 @@ describe('real Keycloak coding session', () => {
       .should('be.oneOf', [200, 304]);
     cy.window().then((win) => {
       expect('Zone' in win).to.equal(!setup.zoneless);
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'access_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.be.null;
+      }
       win.location.hash = `/workspace-admin/${setup.workspaceId}/test-results`;
     });
     cy.wait('@overview').its('response.statusCode')
@@ -514,6 +528,9 @@ describe('real Keycloak coding session', () => {
     prepareCompletedJob();
     cy.window().then((win) => {
       expect('Zone' in win).to.equal(!setup.zoneless);
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'access_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.be.null;
+      }
       win.location.hash = '/admin/workspaces';
     });
     cy.wait('@workspaces').its('response.statusCode')
@@ -659,6 +676,9 @@ describe('real Keycloak coding session', () => {
     cy.wait('@authData').its('response.statusCode').should('be.oneOf', [200, 304]);
     cy.window().then(win => {
       expect('Zone' in win).to.equal(!setup.zoneless);
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'access_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.be.null;
+      }
       win.location.hash = `/workspace-admin/${setup.workspaceId}/coding/manual`;
     });
     cy.get('coding-box-coding-management-manual .manual-coding-tabs')
@@ -800,6 +820,9 @@ describe('real Keycloak coding session', () => {
     cy.wait('@authData').its('response.statusCode').should('be.oneOf', [200, 304]);
     cy.window().then(win => {
       expect('Zone' in win).to.equal(!setup.zoneless);
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'access_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.be.null;
+      }
       win.location.hash = '/admin/settings';
     });
 
@@ -860,10 +883,12 @@ describe('real Keycloak coding session', () => {
       cy.get('coding-box-ws-settings .database-export-card .progress-text')
         .should('contain.text', '42 %');
       cy.contains('coding-box-ws-settings .database-export-actions button', 'Exportiere...')
+        .scrollIntoView()
         .should('be.visible')
         .and('be.disabled');
     }
     cy.get('coding-box-ws-settings .database-export-card .export-progress')
+      .scrollIntoView()
       .should('be.visible');
     cy.then(() => { releaseExportCompletion = true; });
     cy.contains('coding-box-ws-settings .database-export-actions button', 'Fertige SQLite-Datei herunterladen', { timeout: 120_000 }).click();
@@ -890,7 +915,7 @@ describe('real Keycloak coding session', () => {
       const api = (method: 'GET' | 'POST' | 'PUT', route: string, body?: Record<string, unknown>) => (
         cy.then(() => cy.request({
           method, url: `${setup.apiUrl}/api${route}`,
-          headers: { authorization: `Bearer ${roleToken}` },
+          headers: sessionHeaders(roleToken),
           body, log: false, failOnStatusCode: false
         }))
       );
@@ -910,7 +935,7 @@ describe('real Keycloak coding session', () => {
         });
       cy.wait('@fileRoleToken', { log: false }).then(({ response }) => {
         expect(response?.statusCode).to.equal(200);
-        roleToken = response?.body.access_token;
+        roleToken = response?.body.revision;
       });
       cy.wait('@fileRoleAuth', { log: false }).then(({ response }) => {
         expect(response?.statusCode).to.equal(200);

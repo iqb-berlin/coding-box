@@ -5,7 +5,9 @@ import { TranslateModule } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenu, MatMenuTrigger } from '@angular/material/menu';
 import { MatButton } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatDivider } from '@angular/material/divider';
+import { MyAccountDialogComponent } from './my-account-dialog.component';
 import { WrappedIconComponent } from '../../../shared/wrapped-icon/wrapped-icon.component';
 import { AccountActionComponent } from '../account-action/account-action.component';
 import { AuthService } from '../../../core/services/auth.service';
@@ -28,6 +30,7 @@ import { AuthSessionState } from '../../../core/services/auth-session-state.serv
   ]
 })
 export class UserMenuComponent {
+  private readonly dialog = inject(MatDialog);
   private readonly authService = inject(AuthService);
   private readonly session = inject(AuthSessionState);
   protected readonly authData = this.session.authData;
@@ -44,7 +47,7 @@ export class UserMenuComponent {
     await this.authService.logout();
   }
 
-  protected async editAccount() {
-    await this.authService.redirectToProfile();
+  protected editAccount(): void {
+    this.dialog.open(MyAccountDialogComponent, { width: '30rem' });
   }
 }

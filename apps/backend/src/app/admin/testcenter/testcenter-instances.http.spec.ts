@@ -40,14 +40,14 @@ describe('Testcenter instance approval HTTP authorization', () => {
             manager: { transaction: async (_isolation: string, change: (value: typeof manager) => Promise<unknown>) => change(manager) }
           }
         },
-        { provide: AuthService, useValue: { isAdminUser: async () => false } },
+        { provide: AuthService, useValue: { isAdminUser: async (id: number) => id === 1 } },
         { provide: UsersService, useValue: {} }
       ]
     }).overrideGuard(JwtAuthGuard).useValue({
       canActivate(context: { switchToHttp: () => { getRequest: () => { headers: { authorization?: string }; user?: unknown } } }) {
         const request = context.switchToHttp().getRequest();
         if (!['Bearer administrator', 'Bearer workspace-user'].includes(request.headers.authorization || '')) throw new UnauthorizedException();
-        request.user = { id: 1, isAdmin: request.headers.authorization === 'Bearer administrator' };
+        request.user = { id: request.headers.authorization === 'Bearer administrator' ? 1 : 2 };
         return true;
       }
     }).compile();

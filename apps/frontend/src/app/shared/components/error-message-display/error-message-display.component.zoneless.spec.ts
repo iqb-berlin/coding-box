@@ -42,7 +42,7 @@ describe('Global authentication messages on navigation without Zone.js', () => {
         provideHttpClientTesting(),
         { provide: SERVER_URL, useValue: '/api/' },
         { provide: LogoService, useValue: { getLogoSettings: () => of(null) } },
-        { provide: AuthService, useValue: { refreshFailure: signal(null), getValidToken: jest.fn().mockResolvedValue('token') } }
+        { provide: AuthService, useValue: { refreshFailure: signal(null), getValidSession: jest.fn().mockResolvedValue('token') } }
       ]
     }).compileComponents();
     router = TestBed.inject(Router);

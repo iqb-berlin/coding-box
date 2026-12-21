@@ -5,9 +5,10 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   Router, RouterLink, RouterOutlet, NavigationEnd
 } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
-import { TranslateModule } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatButton } from '@angular/material/button';
 import { LocationStrategy } from '@angular/common';
@@ -16,7 +17,9 @@ import { filter, firstValueFrom } from 'rxjs';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { injectUiTranslator } from './shared/utils/ui-translator';
 import { AppService, standardLogo } from './core/services/app.service';
+import type { AuthExchangeResponse } from './core/services/auth.models';
 import { AuthService } from './core/services/auth.service';
+import { AuthRequestCancelledError } from './core/interceptors/auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from './core/interceptors/auth-refresh-unavailable.error';
 import { AuthSessionState } from './core/services/auth-session-state.service';
 
@@ -28,6 +31,27 @@ import { hasAdminBypass } from './core/guards/admin-access';
 import { AuthSessionActivityService } from './core/services/auth-session-activity.service';
 import { SystemNotificationBannerComponent } from './components/system-notification-banner/system-notification-banner.component';
 import { SystemNotificationService } from './core/services/system-notification.service';
+
+type LoginCallback =
+  | { kind: 'exchange'; code: string }
+  | { kind: 'error'; code: string | null; requestId: string | null }
+  | { kind: 'cleanup' };
+
+function parseLoginCallback(search: string): LoginCallback | undefined {
+  const params = new URLSearchParams(search);
+  if (params.getAll('error').includes('authentication_failed')) {
+    return { kind: 'error', code: params.get('auth_error'), requestId: params.get('request_id') };
+  }
+  const codes = params.getAll('auth_code');
+  if (codes.length) {
+    // The backend issues a single base64url code. Only the exchange can establish a session.
+    if (codes.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(codes[0])) {
+      return { kind: 'error', code: 'session-invalid', requestId: null };
+    }
+    return { kind: 'exchange', code: codes[0] };
+  }
+  return ['token', 'id_token', 'refresh_token'].some(key => params.has(key)) ? { kind: 'cleanup' } : undefined;
+}
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -91,10 +115,16 @@ export class AppComponent implements OnInit, OnDestroy {
   });
 
   private readonly destroyRef = inject(DestroyRef);
+  private readonly dialogs = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly translate = inject(TranslateService);
   private authDataFailureSnackBar?: MatSnackBarRef<TextOnlySnackBar>;
 
   constructor() {
+    effect(onCleanup => {
+      if (this.session.isLoggedIn()) onCleanup(() => this.dialogs.closeAll());
+    });
+
     effect(() => {
       if (this.appService.authBootstrapStatus === 'ready') {
         this.authDataFailureSnackBar?.dismiss();
@@ -145,19 +175,40 @@ export class AppComponent implements OnInit, OnDestroy {
         if (this.appService.authBootstrapStatus === 'checking' || this.appService.authBootstrapStatus === 'backend-login-running') return;
         this.handleAuthenticationRestored().catch(() => undefined);
       });
+    if (sessionStorage.getItem('coding-box-logout-warning')) {
+      sessionStorage.removeItem('coding-box-logout-warning');
+      this.translate.get(['user.logout-warning', 'common.close']).subscribe(labels => {
+        this.snackBar.open(labels['user.logout-warning'], labels['common.close'], { duration: 12000 });
+      });
+    }
+    const exchange = await this.handleAuthCallback();
+    // Polling uses the auth interceptor and must not refresh the previous session during an exchange.
     this.systemNotifications.startPolling();
-    await this.handleAuthCallback();
     let refreshUnavailable = false;
-    const activeToken = await this.authService.getValidToken(0).catch(error => {
+    const activeToken = await this.authService.getValidSession(0).catch(error => {
       if (!(error instanceof AuthRefreshUnavailableError)) throw error;
       refreshUnavailable = true;
       this.appService.setAuthBootstrapStatus('refresh-unavailable');
       return undefined;
     });
 
-    if (activeToken) {
+    // A sibling can finish refresh while this tab is still checking. Its storage
+    // event cannot bootstrap the tab yet and our own response is now obsolete.
+    if (activeToken || (!refreshUnavailable && this.authService.hasValidSession())) {
       this.setAuthState();
-      await this.loadAuthData(this.session.loggedUser()?.sub || '');
+      const loaded = await this.loadAuthData(this.session.loggedUser()?.sub || '');
+      const accountResult = exchange?.accountActionResult;
+      if (loaded && accountResult) {
+        const actionKey = accountResult.action.startsWith('delete_credential:') ?
+          'credential-removed' : accountResult.action.toLowerCase().replaceAll('_', '-');
+        const outcome = accountResult.status === 'success' ? actionKey : accountResult.status;
+        const messageKey = `ui-text.my-account.result.${outcome}`;
+        this.translate.get([messageKey, 'common.close']).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(labels => {
+          if (exchange.revision === this.authService.getLoginRevision()) {
+            this.snackBar.open(labels[messageKey], labels['common.close'], { duration: 6000 });
+          }
+        });
+      }
     } else if (!refreshUnavailable) {
       this.appService.setAuthBootstrapStatus('ready');
     }
@@ -201,43 +252,36 @@ export class AppComponent implements OnInit, OnDestroy {
     this.appService.loadLogoSettings();
   }
 
-  private async handleAuthCallback(): Promise<string | undefined> {
+  private async handleAuthCallback(): Promise<AuthExchangeResponse | undefined> {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const authCode = urlParams.get('auth_code');
-
-      if (urlParams.get('error') === 'authentication_failed') {
-        this.appService.markLoginFailed(urlParams.get('auth_error'), urlParams.get('request_id'));
+      const callback = parseLoginCallback(window.location.search);
+      if (!callback) return undefined;
+      if (callback.kind === 'cleanup') {
+        this.removeAuthCallbackParams();
+        return undefined;
+      }
+      if (this.authService.discardSupersededLogin()) {
+        this.removeAuthCallbackParams('/home');
+        return undefined;
+      }
+      if (callback.kind === 'error') {
+        this.appService.markLoginFailed(callback.code, callback.requestId);
         this.removeAuthCallbackParams();
         return undefined;
       }
 
-      const hasLegacyTokenParams = urlParams.has('token') || urlParams.has('id_token') || urlParams.has('refresh_token');
-
-      if (authCode) {
-        const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(authCode));
-        this.authService.setToken(tokenResponse.access_token);
-
-        if (tokenResponse.id_token) {
-          this.authService.setIdToken(tokenResponse.id_token);
-        }
-
-        if (tokenResponse.refresh_token) {
-          this.authService.setRefreshToken(tokenResponse.refresh_token);
-        }
-
-        const postLoginReturnUrl = this.getPostLoginReturnUrl();
-        this.removeAuthCallbackParams(postLoginReturnUrl);
-        return postLoginReturnUrl;
-      }
-      if (hasLegacyTokenParams) {
-        this.removeAuthCallbackParams();
-      }
+      const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(callback.code));
+      this.removeAuthCallbackParams(this.getPostLoginReturnUrl());
+      return tokenResponse;
     } catch (error) {
+      if (error instanceof AuthRequestCancelledError) {
+        this.removeAuthCallbackParams('/home');
+        return undefined;
+      }
       let code: unknown;
       if (error instanceof HttpErrorResponse) {
         const unavailable = [0, 408, 429, 500, 502, 503, 504].includes(error.status);
-        code = error.error?.code || (unavailable ? 'provider-unavailable' : 'session-invalid');
+        code = error.status === 409 ? 'account-conflict' : error.error?.code || (unavailable ? 'provider-unavailable' : 'session-invalid');
       }
       this.appService.markLoginFailed(code, error instanceof HttpErrorResponse ? error.headers.get('X-Request-Id') : undefined);
       this.removeAuthCallbackParams();
@@ -248,7 +292,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private getPostLoginReturnUrl(): string | undefined {
     const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
     const queryStart = hash.indexOf('?');
-    if (queryStart < 0) {
+    if (queryStart < 0 || hash.slice(0, queryStart) !== '/home') {
       return undefined;
     }
 

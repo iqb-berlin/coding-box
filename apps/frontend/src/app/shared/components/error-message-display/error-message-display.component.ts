@@ -68,14 +68,14 @@ export class ErrorMessageDisplayComponent {
 
   async handleExtendSession(): Promise<void> {
     const generation = this.authService.getSessionGeneration();
-    const refreshToken = this.authService.getRefreshToken();
+    const refreshToken = this.authService.getLoginRevision();
     const requireCurrentSessionReauthentication = () => {
-      if (generation === this.authService.getSessionGeneration() && refreshToken === this.authService.getRefreshToken()) {
+      if (generation === this.authService.getSessionGeneration() && refreshToken === this.authService.getLoginRevision()) {
         this.appService.requireReAuthentication(this.router.url);
       }
     };
     try {
-      const token = await this.authService.getValidToken(-1);
+      const token = await this.authService.getValidSession(-1);
       if (!token) {
         requireCurrentSessionReauthentication();
         return;
@@ -92,9 +92,16 @@ export class ErrorMessageDisplayComponent {
     const refreshRecoveryPending = this.authService.refreshFailure() !== null;
     this.retryingAuthentication.set(true);
     try {
-      const token = await this.authService.getValidToken();
-      if (token && generation === this.authService.getSessionGeneration() && !refreshRecoveryPending) {
-        this.authenticationRestored.emit();
+      const token = await this.authService.getValidSession(refreshRecoveryPending ? -1 : undefined);
+      if (!token && refreshRecoveryPending && this.appService.needsReAuthentication) {
+        await this.router.navigateByUrl('/home', { replaceUrl: true });
+      } else if (token && generation === this.authService.getSessionGeneration()) {
+        if (!refreshRecoveryPending) {
+          this.authenticationRestored.emit();
+        } else if (this.authService.refreshFailure()) {
+          // A sibling may have already renewed the token before its storage event arrives.
+          await this.authService.checkReturningSession();
+        }
       }
     } catch {
       // AuthService owns error classification and preserves a newer session.

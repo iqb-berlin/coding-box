@@ -31,9 +31,10 @@ describe('ErrorMessageDisplayComponent', () => {
   };
   let authService: {
     refreshFailure: WritableSignal<AuthRefreshUnavailableError | null>;
-    login: jest.Mock; getValidToken: jest.Mock; getSessionGeneration: jest.Mock; getRefreshToken: jest.Mock;
+    checkReturningSession: jest.Mock;
+    login: jest.Mock; getValidSession: jest.Mock; getSessionGeneration: jest.Mock; getLoginRevision: jest.Mock;
   };
-  let router: { url: string; events: Subject<RouterEvent> };
+  let router: { url: string; events: Subject<RouterEvent>; navigateByUrl: jest.Mock };
 
   const navigate = (url: string) => {
     router.url = url;
@@ -53,11 +54,12 @@ describe('ErrorMessageDisplayComponent', () => {
     authService = {
       refreshFailure: signal<AuthRefreshUnavailableError | null>(null),
       login: jest.fn(),
+      checkReturningSession: jest.fn(),
       getSessionGeneration: jest.fn().mockReturnValue(0),
-      getRefreshToken: jest.fn().mockReturnValue('refresh-token'),
-      getValidToken: jest.fn().mockResolvedValue('token')
+      getLoginRevision: jest.fn().mockReturnValue('refresh-token'),
+      getValidSession: jest.fn().mockResolvedValue('token')
     };
-    router = { url: '/home?auth=session-expired', events: new Subject<RouterEvent>() };
+    router = { url: '/home?auth=session-expired', events: new Subject<RouterEvent>(), navigateByUrl: jest.fn() };
 
     await TestBed.configureTestingModule({
       imports: [ErrorMessageDisplayComponent, TranslateModule.forRoot()],
@@ -112,7 +114,7 @@ describe('ErrorMessageDisplayComponent', () => {
     const button = fixture.nativeElement.querySelector('.auth-refresh-unavailable button');
     expect(button.disabled).toBe(true);
     button.click();
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
   });
 
   it('should show the global reauthentication message outside the home route', () => {
@@ -157,31 +159,44 @@ describe('ErrorMessageDisplayComponent', () => {
   it('should extend the session from the idle warning', async () => {
     await fixture.componentInstance.handleExtendSession();
 
-    expect(authService.getValidToken).toHaveBeenCalledWith(-1);
+    expect(authService.getValidSession).toHaveBeenCalledWith(-1);
     expect(appService.setSessionExpiryWarning).toHaveBeenCalledWith(false);
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
   });
 
   it('should require reauthentication when extending the session fails', async () => {
     navigate('/coding');
-    authService.getValidToken.mockRejectedValue(new Error('refresh failed'));
+    authService.getValidSession.mockRejectedValue(new Error('refresh failed'));
 
     await fixture.componentInstance.handleExtendSession();
 
     expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
   });
 
+  it('shows the account conflict message during renewal and allows an explicit recheck', async () => {
+    appService.needsReAuthentication = false;
+    authService.refreshFailure.set(new AuthRefreshUnavailableError('account-conflict', 409, 'conflict-id'));
+    fixture.detectChanges();
+    const banner = fixture.nativeElement.querySelector('.auth-refresh-unavailable');
+    expect(banner.textContent).toContain('error.auth_account_conflict');
+    expect(banner.textContent).toContain('conflict-id');
+    expect(banner.textContent).not.toContain('error.auth_refresh_unavailable_message');
+    banner.querySelector('button').click();
+    await fixture.whenStable();
+    expect(authService.getValidSession).toHaveBeenCalledWith(-1);
+  });
+
   it('keeps an unavailable renewal visible and offers retry without expiring the session', async () => {
     appService.needsReAuthentication = false;
     authService.refreshFailure.set(new AuthRefreshUnavailableError('provider-unavailable', 503, 'request-123'));
-    authService.getValidToken.mockRejectedValue(new AuthRefreshUnavailableError());
+    authService.getValidSession.mockRejectedValue(new AuthRefreshUnavailableError());
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.auth-refresh-unavailable').textContent).toContain('request-123');
     await fixture.componentInstance.handleExtendSession();
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
     const restored = jest.fn();
     fixture.componentInstance.authenticationRestored.subscribe(restored);
-    authService.getValidToken.mockImplementation(async () => {
+    authService.getValidSession.mockImplementation(async () => {
       authService.refreshFailure.set(null);
       return 'fresh-token';
     });
@@ -190,6 +205,34 @@ describe('ErrorMessageDisplayComponent', () => {
     expect(restored).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.auth-refresh-unavailable')).toBeNull();
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+  });
+
+  it('validates a token renewed elsewhere when retry runs before the storage event', async () => {
+    appService.needsReAuthentication = false;
+    authService.refreshFailure.set(new AuthRefreshUnavailableError());
+    const restored = jest.fn();
+    fixture.componentInstance.authenticationRestored.subscribe(restored);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.auth-refresh-unavailable button').click();
+    await fixture.whenStable();
+    expect(authService.checkReturningSession).toHaveBeenCalledTimes(1);
+    expect(restored).not.toHaveBeenCalled();
+  });
+
+  it('returns to login when the refresh retry confirms that the session expired', async () => {
+    navigate('/coding');
+    appService.needsReAuthentication = false;
+    authService.refreshFailure.set(new AuthRefreshUnavailableError());
+    authService.getValidSession.mockImplementation(async () => {
+      appService.needsReAuthentication = true;
+      return undefined;
+    });
+    fixture.detectChanges();
+
+    fixture.nativeElement.querySelector('.auth-refresh-unavailable button').click();
+    await fixture.whenStable();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/home', { replaceUrl: true });
   });
 
   it('hides an obsolete refresh outage after reauthentication has become necessary', () => {
@@ -202,12 +245,12 @@ describe('ErrorMessageDisplayComponent', () => {
   it.each(['discarded', 'failed'])('preserves a newer session when the old extension is %s', async outcome => {
     let finishRefresh!: (token: string | undefined) => void;
     let rejectRefresh!: (error: Error) => void;
-    authService.getValidToken.mockReturnValue(new Promise((resolve, reject) => {
+    authService.getValidSession.mockReturnValue(new Promise((resolve, reject) => {
       finishRefresh = resolve;
       rejectRefresh = reject;
     }));
     const extending = fixture.componentInstance.handleExtendSession();
-    authService.getRefreshToken.mockReturnValue('new-refresh-token');
+    authService.getLoginRevision.mockReturnValue('new-refresh-token');
     if (outcome === 'discarded') {
       finishRefresh(undefined);
     } else {
@@ -319,9 +362,9 @@ describe('ErrorMessageDisplayComponent zoneless session warning', () => {
           provide: AuthService,
           useValue: {
             refreshFailure: signal(null),
-            getValidToken: jest.fn().mockResolvedValue('token'),
+            getValidSession: jest.fn().mockResolvedValue('token'),
             getSessionGeneration: jest.fn().mockReturnValue(0),
-            getRefreshToken: jest.fn().mockReturnValue('refresh-token')
+            getLoginRevision: jest.fn().mockReturnValue('refresh-token')
           }
         },
         { provide: Router, useValue: { url: '/coding', events: new Subject<RouterEvent>() } }

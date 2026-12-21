@@ -6,6 +6,8 @@ import {
 import {
   map, switchMap, tap
 } from 'rxjs/operators';
+import { ACTIVE_LOGIN, browserSessionHeaders } from '../../core/services/browser-login';
+import { AuthSessionState } from '../../core/services/auth-session-state.service';
 import { CodingJobListOptions, codingJobListParams } from './coding-job-list-params';
 import { CodingJobApi, mapCodingJob } from './coding-job-response';
 import { CodingExportJobApi } from './coding-export-job-api';
@@ -308,20 +310,24 @@ export interface ManualCodingScopeSummary {
 })
 export class CodingJobBackendService {
   private readonly serverUrl = inject(SERVER_URL);
+  private readonly session = inject(AuthSessionState);
   private http = inject(HttpClient);
   private readonly exportJobs = new CodingExportJobApi(this.http, this.serverUrl, () => this.authHeader);
   private validationTaskStateService = inject(ValidationTaskStateService);
 
-  private getAuthHeader(authToken?: string) {
-    return { Authorization: `Bearer ${authToken || localStorage.getItem('auth_token')}` };
+  private getAuthHeader(authToken?: string): Record<string, string> {
+    return authToken ? { Authorization: `Bearer ${authToken}` } : {};
   }
 
   private get authHeader(): Record<string, string> {
     return this.getAuthHeader();
   }
 
-  private getFetchAuthHeader(authToken?: string): Record<string, string> {
-    return this.getAuthHeader(authToken);
+  private keepaliveHeaders(authToken?: string): Record<string, string> | undefined {
+    if (authToken) return this.getAuthHeader(authToken);
+    const revision = this.session.acceptedRevision;
+    if (!this.session.isLoggedIn() || !revision || localStorage.getItem(ACTIVE_LOGIN) !== revision) return undefined;
+    return browserSessionHeaders(revision);
   }
 
   getVariableBundles(workspaceId: number): Observable<VariableBundle[]> {
@@ -700,35 +706,23 @@ export class CodingJobBackendService {
     }).pipe(map(mapCodingJob));
   }
 
-  updateCodingJobKeepalive(
-    workspaceId: number,
-    codingJobId: number,
-    status: 'active' | 'paused' | 'completed',
-    authToken?: string
-  ): void {
+  updateCodingJobKeepalive(workspaceId: number, codingJobId: number, status: 'active' | 'paused' | 'completed', authToken?: string): void {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/status`;
+    const headers = this.keepaliveHeaders(authToken);
+    if (!headers) return;
     fetch(url, {
       method: 'PUT',
       keepalive: true,
-      headers: {
-        ...this.getFetchAuthHeader(authToken),
-        'Content-Type': 'application/json'
-      },
+      headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ status })
     }).catch(() => undefined);
   }
 
-  pauseCodingJobKeepalive(
-    workspaceId: number,
-    codingJobId: number,
-    authToken?: string
-  ): void {
+  pauseCodingJobKeepalive(workspaceId: number, codingJobId: number, authToken?: string): void {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/pause`;
-    fetch(url, {
-      method: 'POST',
-      keepalive: true,
-      headers: this.getFetchAuthHeader(authToken)
-    }).catch(() => undefined);
+    const headers = this.keepaliveHeaders(authToken);
+    if (!headers) return;
+    fetch(url, { method: 'POST', keepalive: true, headers }).catch(() => undefined);
   }
 
   saveCodingNotes(

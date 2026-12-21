@@ -31,6 +31,10 @@ export class SessionRecoveryService {
     this.ownerId = ownerId || undefined;
   }
 
+  belongsTo(ownerId: string | undefined): boolean {
+    return !!ownerId && this.ownerId === ownerId;
+  }
+
   registerProvider(provider: SessionRecoveryProvider): () => void {
     this.providers.set(provider.key, provider);
     return () => {
@@ -132,7 +136,7 @@ export class SessionRecoveryService {
       if (draft.ownerId && !this.ownerId) {
         return null;
       }
-      if (draft.ownerId && this.ownerId && draft.ownerId !== this.ownerId) {
+      if (this.ownerId && draft.ownerId !== this.ownerId) {
         this.clearDraft(key);
         return null;
       }

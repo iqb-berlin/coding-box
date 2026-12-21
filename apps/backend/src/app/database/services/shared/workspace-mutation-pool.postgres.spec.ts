@@ -36,7 +36,8 @@ describePostgres('Workspace mutation pool admission with PostgreSQL', () => {
     await db.query(`CREATE TABLE "${schema}"."user" (
       id SERIAL PRIMARY KEY, identity VARCHAR NOT NULL, issuer VARCHAR NOT NULL,
       "isAdmin" BOOLEAN NOT NULL, username VARCHAR NOT NULL,
-      first_name VARCHAR, last_name VARCHAR)`);
+      first_name VARCHAR, last_name VARCHAR, provider_issued_at INTEGER, provider_admin_until TIMESTAMPTZ,
+      session_version INTEGER DEFAULT 0, admin_review_required BOOLEAN DEFAULT false)`);
     await db.query(`CREATE TABLE "${schema}"."workspace_user" (
       workspace_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
       access_level INTEGER NOT NULL, can_code BOOLEAN NOT NULL,

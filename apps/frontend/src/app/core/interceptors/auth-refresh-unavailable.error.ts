@@ -3,7 +3,7 @@ import { AuthRequestCancelledError } from './auth-request-cancelled.error';
 
 export class AuthRefreshUnavailableError extends AuthRequestCancelledError {
   constructor(
-    readonly code: Exclude<AuthErrorCode, 'session-invalid'> = 'provider-unavailable',
+    readonly code: Exclude<AuthErrorCode, 'session-invalid'> | 'account-conflict' = 'provider-unavailable',
     readonly status = 0,
     readonly requestId = ''
   ) {

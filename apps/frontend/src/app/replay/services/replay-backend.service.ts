@@ -102,7 +102,7 @@ export class ReplayBackendService {
   private readonly replayAssetsCache = new Map<string, ReplayAssetsCacheEntry>();
 
   private get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   storeReplayStatistics(

@@ -964,29 +964,27 @@ export class ReplayCodingService implements OnDestroy {
   async saveCodingJobComment(
     workspaceId: number,
     comment: string,
-    options: { throwOnError?: boolean; rollbackOnError?: boolean } = {}
+    options: { throwOnError?: boolean; waitForConfirmation?: boolean } = {}
   ): Promise<void> {
     if (!this.codingJobId || !workspaceId || this.isReviewMode) return;
 
     const { runId, codingJobId } = this.captureCodingContext();
     const sameJob = () => this.codingDataRunId === runId && this.codingJobId === codingJobId;
-    const previous = this.codingJobComment;
+    // Keep an unconfirmed dialog edit out of the replay's automatic recovery writes.
     const revision = this.codingJobCommentRevision + 1;
-    this.codingJobCommentRevision = revision;
-    this.codingJobComment = comment;
+    const applyComment = () => {
+      this.codingJobCommentRevision = revision;
+      this.codingJobComment = comment;
+    };
+    if (!options.waitForConfirmation) applyComment();
     try {
       await firstValueFrom(
         this.codingJobBackendService.updateCodingJobComment(workspaceId, this.codingJobId, comment, ...this.authTokenArg)
       );
-      if (sameJob()) {
-        this.savedCodingJobCommentRevision = Math.max(this.savedCodingJobCommentRevision, revision);
-      }
+      if (!sameJob() || (options.waitForConfirmation && this.codingJobCommentRevision >= revision)) return;
+      if (options.waitForConfirmation) applyComment();
+      this.savedCodingJobCommentRevision = Math.max(this.savedCodingJobCommentRevision, revision);
     } catch (error) {
-      // The dialog keeps its own draft for retry. Never undo a newer save or another job's comment.
-      if (options.rollbackOnError && sameJob() && this.codingJobCommentRevision === revision) {
-        this.codingJobComment = previous;
-        this.codingJobCommentRevision -= 1;
-      }
       if (options.throwOnError) throw error;
     }
   }

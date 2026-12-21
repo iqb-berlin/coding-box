@@ -1,5 +1,5 @@
 import {
-  Injectable, Logger, BadRequestException, ForbiddenException, NotFoundException
+  Injectable, Logger, BadRequestException, ConflictException, ForbiddenException, NotFoundException
 } from '@nestjs/common';
 import {
   EntityManager, In, MoreThan, Repository
@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
+import { hasSystemAdmin, provisionAccount, VerifiedRole } from './provider-account';
 import User from '../../entities/user.entity';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
 import { CreateUserDto } from '../../../../../../../api-dto/user/create-user-dto';
@@ -75,7 +76,7 @@ export class UsersService {
           displayName: this.getDisplayName(user),
           accessLevel: workspaceAccess?.accessLevel || 0, // Default accessLevel is 0 if not found
           canCode: workspaceAccess?.canCode ?? (workspaceAccess?.accessLevel === 1),
-          isAdmin: user.isAdmin
+          isAdmin: hasSystemAdmin(user)
         };
       });
   }
@@ -222,10 +223,7 @@ export class UsersService {
       where: { userId: userId, workspaceId: workspaceId, accessLevel: MoreThan(0) }
     });
     if (wsUser) return true;
-    const user = await this.usersRepository.findOne({
-      where: { id: userId, isAdmin: true }
-    });
-    return !!user;
+    return this.getUserIsAdmin(userId);
   }
 
   async getUserAccessLevel(userId: number, workspaceId: number): Promise<number | null> {
@@ -247,7 +245,7 @@ export class UsersService {
 
   async findUserByIdentity(id: string): Promise<UserFullDto | null> {
     this.logger.log('Searching for user by identity');
-    const user = await this.usersRepository.findOne({ where: { identity: id } });
+    const user = await this.usersRepository.findOne({ where: { identity: id, issuer: process.env.OIDC_ISSUER ?? '' } });
 
     if (!user) {
       this.logger.warn('User not found by identity');
@@ -258,7 +256,7 @@ export class UsersService {
     return {
       id: user.id,
       username: user.username,
-      isAdmin: user.isAdmin
+      isAdmin: hasSystemAdmin(user)
     } as UserFullDto;
   }
 
@@ -275,7 +273,7 @@ export class UsersService {
     return {
       id: user.id,
       username: user.username,
-      isAdmin: user.isAdmin
+      isAdmin: hasSystemAdmin(user)
     } as UserFullDto;
   }
 
@@ -285,6 +283,9 @@ export class UsersService {
     if (!existingUser) {
       this.logger.warn(`User with id: ${userId} not found.`);
       throw new NotFoundException(`User with id: ${userId} not found.`);
+    }
+    if (existingUser.adminReviewRequired && userData.isAdmin !== undefined) {
+      throw new BadRequestException('Resolve the legacy admin grant before editing local privileges');
     }
     // Only documented write fields may reach persistence; the URL owns the ID.
     const updatedUser = await this.usersRepository.save({
@@ -404,12 +405,17 @@ export class UsersService {
   async createUser(user: RequestBody<'CreateUserDto'>): Promise<number> {
     const existingUser: User | null = await this.usersRepository.findOne({
       where: { username: user.username },
-      select: { id: true, username: true } // Fetch only the needed fields for validation
+      select: {
+        id: true, username: true, issuer: true, identity: true
+      }
     });
 
     this.logger.log('Attempting to create user');
 
     if (existingUser) {
+      if (existingUser.identity !== user.identity || existingUser.issuer !== user.issuer) {
+        throw new ConflictException('Username already assigned to another identity');
+      }
       this.logger.warn({ event: 'user.already-exists', userId: existingUser.id });
       return existingUser.id;
     }
@@ -431,9 +437,9 @@ export class UsersService {
   async getUserIsAdmin(userId: number): Promise<boolean> {
     const user = await this.usersRepository.findOne({
       where: { id: userId },
-      select: { isAdmin: true }
+      select: { isAdmin: true, providerAdminUntil: true }
     });
-    if (user) return user.isAdmin;
+    if (user) return hasSystemAdmin(user);
     return false;
   }
 
@@ -496,105 +502,28 @@ export class UsersService {
     });
   }
 
-  async createOidcProviderUser(oidcPdUser: CreateUserDto): Promise<number> {
-    const {
-      username, identity, issuer, isAdmin
-    } = oidcPdUser;
-    const existingUser = await this.usersRepository.findOne({
-      where: [
-        { identity, issuer },
-        { username }
-      ],
-      select: {
-        id: true, username: true, identity: true, issuer: true, isAdmin: true, firstName: true, lastName: true
-      }
-    });
-
-    if (existingUser) {
-      const updatedFields: Partial<User> = {};
-      const profileNames = this.getProfileNames(oidcPdUser);
-      if (profileNames.firstName !== undefined && existingUser.firstName !== profileNames.firstName) {
-        updatedFields.firstName = profileNames.firstName;
-      }
-      if (profileNames.lastName !== undefined && existingUser.lastName !== profileNames.lastName) {
-        updatedFields.lastName = profileNames.lastName;
-      }
-      const nextIsAdmin = existingUser.isAdmin || !!isAdmin;
-      if (identity && existingUser.identity !== identity) updatedFields.identity = identity;
-      if (issuer && existingUser.issuer !== issuer) updatedFields.issuer = issuer;
-      if (username && existingUser.username !== username) updatedFields.username = username;
-      if (existingUser.isAdmin !== nextIsAdmin) updatedFields.isAdmin = nextIsAdmin;
-
-      if (Object.keys(updatedFields).length > 0) {
-        await this.usersRepository.update({ id: existingUser.id }, updatedFields);
-        this.logger.log({ event: 'user.oidc.updated', userId: existingUser.id });
-      }
-
-      return existingUser.id;
-    }
-    const newUser = this.usersRepository.create({
-      username, identity, issuer, isAdmin, ...this.getProfileNames(oidcPdUser)
-    });
-    await this.usersRepository.save(newUser);
-
-    this.logger.log({ event: 'user.oidc.created', userId: newUser.id });
-
-    return newUser.id;
+  async createOidcProviderUser(user: CreateUserDto, role?: VerifiedRole): Promise<number> {
+    return this.provision(user, 'oidc', role);
   }
 
-  async syncKeycloakUser(keycloakUser: CreateUserDto): Promise<number> {
-    const {
-      username, identity, issuer, isAdmin = false
-    } = keycloakUser;
+  async syncKeycloakUser(user: CreateUserDto, manager?: EntityManager): Promise<number> {
+    return this.provision(user, 'keycloak', undefined, manager);
+  }
 
-    if (!username || !identity || !issuer) {
-      throw new BadRequestException('Keycloak user requires username, identity and issuer.');
-    }
+  private async provision(user: CreateUserDto, source: string, role?: VerifiedRole, manager?: EntityManager): Promise<number> {
+    const run = (transaction: EntityManager) => provisionAccount(transaction, user, role);
+    const result = await (manager ? run(manager) : this.usersRepository.manager.transaction(run));
+    if (result.change) this.logger.log({ event: `user.${source}.${result.change}`, userId: result.id });
+    return result.id;
+  }
 
-    const existingUser = await this.usersRepository.findOne({
-      where: [
-        { identity, issuer },
-        { username }
-      ],
-      select: {
-        id: true, username: true, identity: true, issuer: true, isAdmin: true, firstName: true, lastName: true
-      }
-    });
+  async sessionAccount(issuer: string, identity: string): Promise<User | null> {
+    return this.usersRepository.findOne({ where: { issuer, identity } });
+  }
 
-    if (existingUser) {
-      const updatedFields: Partial<User> = {};
-      const profileNames = this.getProfileNames(keycloakUser);
-      if (profileNames.firstName !== undefined && existingUser.firstName !== profileNames.firstName) {
-        updatedFields.firstName = profileNames.firstName;
-      }
-      if (profileNames.lastName !== undefined && existingUser.lastName !== profileNames.lastName) {
-        updatedFields.lastName = profileNames.lastName;
-      }
-      const nextIsAdmin = existingUser.isAdmin || !!isAdmin;
-      if (identity && existingUser.identity !== identity) updatedFields.identity = identity;
-      if (issuer && existingUser.issuer !== issuer) updatedFields.issuer = issuer;
-      if (username && existingUser.username !== username) updatedFields.username = username;
-      if (existingUser.isAdmin !== nextIsAdmin) updatedFields.isAdmin = nextIsAdmin;
-
-      if (Object.keys(updatedFields).length > 0) {
-        await this.usersRepository.update({ id: existingUser.id }, updatedFields);
-        this.logger.log({ event: 'user.keycloak.updated', userId: existingUser.id });
-      }
-
-      return existingUser.id;
-    }
-    const newUser = this.usersRepository.create({
-      username,
-      identity,
-      issuer,
-      isAdmin: !!isAdmin,
-      ...this.getProfileNames(keycloakUser)
-    });
-    await this.usersRepository.save(newUser);
-
-    this.logger.log({ event: 'user.keycloak.created', userId: newUser.id });
-
-    return newUser.id;
+  async revokeSessions(id: number): Promise<void> {
+    const result = await this.usersRepository.increment({ id }, 'sessionVersion', 1);
+    if (!result.affected) throw new NotFoundException('User not found');
   }
 
   private getProfileNames(user: CreateUserDto): Pick<User, 'firstName' | 'lastName'> {

@@ -146,7 +146,7 @@ describe('zoneless Testcenter import with delayed responses', () => {
       cy.get('.auth-form button[type="submit"]').should('be.enabled');
       cy.get('coding-box-error-message-display .other-error').should('not.exist');
       cy.get('mat-snack-bar-container').should('not.exist');
-      cy.window().then(window => { expect(window.localStorage.getItem('auth_token')).to.be.a('string'); });
+      cy.window().then(window => { expect(window.localStorage.getItem('coding-box-active-login')).to.be.a('string'); });
     });
   }
 

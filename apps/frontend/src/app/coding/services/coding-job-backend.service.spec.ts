@@ -10,8 +10,11 @@ import {
 } from '@angular/common/http';
 import type { CodingJobResponse } from '../../../../../../api-dto/coding/coding-job-response';
 import { CodingJobBackendService } from './coding-job-backend.service';
+import { AuthSessionState } from '../../core/services/auth-session-state.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
+
+jest.unmock('jwt-decode');
 
 describe('CodingJobBackendService', () => {
   let service: CodingJobBackendService;
@@ -64,20 +67,20 @@ describe('CodingJobBackendService', () => {
     const url = `${mockServerUrl}admin/workspace/5/coding/export/job/export-1`;
     service.getExportJobStatus(5, 'export-1').subscribe();
     const status = httpMock.expectOne({ method: 'GET', url });
-    expect(status.request.headers.get('Authorization')).toBe('Bearer mock-token');
+    expect(status.request.headers.get('Authorization')).toBeNull();
     status.flush({ status: 'processing', progress: 30 });
     jest.mocked(localStorage.getItem).mockReturnValue('updated');
 
     service.cancelExportJob(5, 'export-1').subscribe();
     const cancel = httpMock.expectOne({ method: 'POST', url: `${url}/cancel` });
     expect(cancel.request.body).toEqual({});
-    expect(cancel.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(cancel.request.headers.get('Authorization')).toBeNull();
     cancel.flush({ success: true, message: 'requested' });
 
     service.downloadExportFile(5, 'export-1').subscribe();
     const download = httpMock.expectOne({ method: 'GET', url: `${url}/download` });
     expect(download.request.responseType).toBe('blob');
-    expect(download.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(download.request.headers.get('Authorization')).toBeNull();
     download.flush(new Blob());
 
     const prepared = firstValueFrom(service.prepareResultsCsvDownload(5, 'export-1'));
@@ -88,7 +91,7 @@ describe('CodingJobBackendService', () => {
 
     service.deleteExportJob(5, 'export-1').subscribe();
     const deletion = httpMock.expectOne({ method: 'DELETE', url });
-    expect(deletion.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(deletion.request.headers.get('Authorization')).toBeNull();
     deletion.flush({ success: true, message: 'deleted' });
   });
 
@@ -118,6 +121,8 @@ describe('CodingJobBackendService', () => {
   });
 
   describe('keepalive fetch authentication', () => {
+    const tokenFor = (sub: string) => `header.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.signature`;
+
     beforeEach(() => {
       fetchMock = jest.fn().mockResolvedValue({
         ok: true,
@@ -126,7 +131,10 @@ describe('CodingJobBackendService', () => {
       globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     });
 
-    it('attaches the stored auth token to keepalive job updates synchronously', () => {
+    it('attaches the current token for the accepted user to keepalive job updates synchronously', () => {
+      const token = 'login-revision';
+      jest.mocked(localStorage.getItem).mockReturnValue(token);
+      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
       service.updateCodingJobKeepalive(1, 2, 'active');
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -135,12 +143,40 @@ describe('CodingJobBackendService', () => {
           method: 'PUT',
           keepalive: true,
           headers: {
-            Authorization: 'Bearer mock-token',
+            'X-Coding-Box-Browser': '1',
+            'X-Coding-Box-Revision': token,
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({ status: 'active' })
         })
       );
+    });
+
+    it('skips job writes after a sibling changes the user, including during the resulting reload', () => {
+      const session = TestBed.inject(AuthSessionState);
+      session.establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(tokenFor('other'));
+      service.pauseCodingJobKeepalive(1, 2);
+      service.updateCodingJobKeepalive(1, 2, 'paused');
+      session.clear();
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('does not send a stored token when the UI session is no longer accepted', () => {
+      const session = TestBed.inject(AuthSessionState);
+      session.establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(tokenFor('owner'));
+      session.setLoggedIn(false);
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([null, 'unreadable'])('skips an unverified stored token (%s) during unload', token => {
+      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(token);
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('preserves explicit scoped tokens for keepalive pause requests', () => {
@@ -469,7 +505,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('POST');
       expect(req.request.body).toEqual({});
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush({
         success: true,
         jobsCreated: 3,
@@ -504,7 +540,7 @@ describe('CodingJobBackendService', () => {
         `${mockServerUrl}admin/workspace/1/coding/job-definitions/42/create-job-preview`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush({
         distribution: { 'Unit::Var': { Ada: 1 } },
         distributionByCoderId: { 'Unit::Var': { 1: 1 } },
@@ -546,7 +582,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockBlob);
     });
 

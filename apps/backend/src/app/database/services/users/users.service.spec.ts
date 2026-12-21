@@ -49,6 +49,7 @@ describe('UsersService', () => {
     usersRepository = createRepo();
     workspaceUserRepository = createRepo();
     const transactionManager = {
+      query: jest.fn(),
       getRepository: jest.fn(entity => (entity === WorkspaceUser ? workspaceUserRepository : usersRepository))
     };
     usersRepository.manager.transaction.mockImplementation(callback => callback(transactionManager));
@@ -642,36 +643,22 @@ describe('UsersService', () => {
     await expect(service.createUser({ username: 'new' } as never)).resolves.toBe(77);
   });
 
-  it('handles admin checks and OIDC provider users', async () => {
-    usersRepository.findOne
-      .mockResolvedValueOnce({ isAdmin: true })
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        id: 10, username: 'u', identity: 'old', issuer: 'iss', isAdmin: false
-      })
-      .mockResolvedValueOnce(null);
-
-    await expect(service.getUserIsAdmin(1)).resolves.toBe(true);
-    await expect(service.getUserIsAdmin(2)).resolves.toBe(false);
-    await expect(service.createOidcProviderUser({
-      username: 'u', identity: 'new', issuer: 'iss', isAdmin: true
-    } as never)).resolves.toBe(10);
-    expect(usersRepository.update).toHaveBeenCalledWith({ id: 10 }, { identity: 'new', isAdmin: true });
-    await expect(service.createOidcProviderUser({
-      username: 'fresh', identity: 'id', issuer: 'iss', isAdmin: false
-    } as never)).resolves.toBe(77);
+  it('rejects username collisions without changing identities or rights', async () => {
+    usersRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 10, isAdmin: true });
+    await expect(service.createOidcProviderUser({ username: 'u', identity: 'new', issuer: 'iss' }))
+      .rejects.toThrow('already bound');
+    expect(usersRepository.update).not.toHaveBeenCalled();
+    expect(usersRepository.save).not.toHaveBeenCalled();
   });
 
-  it('does not demote existing database admins during OIDC login', async () => {
-    usersRepository.findOne.mockResolvedValueOnce({
-      id: 10, username: 'u', identity: 'old', issuer: 'iss', isAdmin: true
-    });
-
-    await expect(service.createOidcProviderUser({
-      username: 'u', identity: 'new', issuer: 'iss', isAdmin: false
-    } as never)).resolves.toBe(10);
-
-    expect(usersRepository.update).toHaveBeenCalledWith({ id: 10 }, { identity: 'new' });
+  it('keeps an explicit local admin when the provider removes its role', async () => {
+    const existing = {
+      id: 10, username: 'u', identity: 'sub', issuer: 'iss', isAdmin: true
+    };
+    usersRepository.findOne.mockResolvedValue(existing);
+    await expect(service.createOidcProviderUser(existing, { issuedAt: 20, expiresAt: 30, admin: false })).resolves.toBe(10);
+    expect(usersRepository.update).toHaveBeenCalledWith({ id: 10 }, { providerAdminUntil: null, providerIssuedAt: 20 });
+    await expect(service.getUserIsAdmin(10)).resolves.toBe(true);
   });
 
   describe.each(['createOidcProviderUser', 'syncKeycloakUser'] as const)('%s profile names', method => {
@@ -725,7 +712,7 @@ describe('UsersService', () => {
       isAdmin: false
     };
     const logger = (service as unknown as { logger: { log: jest.Mock } }).logger;
-    usersRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    usersRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({
       ...profile, id: 77, firstName: 'Old'
     });
 

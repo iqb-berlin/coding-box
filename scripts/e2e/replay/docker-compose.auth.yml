@@ -1,7 +1,7 @@
 services:
   keycloak:
     mem_limit: 1g
-    image: quay.io/keycloak/keycloak:26.4.0
+    image: quay.io/keycloak/keycloak:26.8.2
     command: ['start-dev', '--import-realm']
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: test-admin
@@ -21,6 +21,7 @@ services:
       OIDC_USERINFO_ENDPOINT: http://keycloak:8080/realms/coding-e2e/protocol/openid-connect/userinfo
       OIDC_END_SESSION_ENDPOINT: http://keycloak:8080/realms/coding-e2e/protocol/openid-connect/logout
       OIDC_ACCOUNT_ENDPOINT: ${REPLAY_E2E_KEYCLOAK_URL}/realms/coding-e2e/account
+      OIDC_ACCOUNT_API_ENDPOINT: http://keycloak:8080/realms/coding-e2e/account
       OIDC_ISSUER: ${REPLAY_E2E_OIDC_ISSUER}
       OIDC_JWKS_URI: http://keycloak:8080/realms/coding-e2e/protocol/openid-connect/certs
   frontend:

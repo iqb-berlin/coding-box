@@ -88,6 +88,14 @@ export class UsersController {
     return this.usersService.getAllUsers();
   }
 
+  @Delete(':userId/sessions')
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke all application sessions for this user' })
+  async revokeSessions(@Param('userId', ParseIntPipe) userId: number): Promise<void> {
+    return this.usersService.revokeSessions(userId);
+  }
+
   @Patch(':userId')
   @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()

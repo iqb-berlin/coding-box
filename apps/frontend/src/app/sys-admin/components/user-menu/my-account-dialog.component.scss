@@ -1,0 +1,29 @@
+dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-sm) var(--space-md);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.security-actions {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-compact);
+}
+
+.device-list {
+  list-style: none;
+  padding: 0;
+}
+
+.device-list li {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  overflow-wrap: anywhere;
+}

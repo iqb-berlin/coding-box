@@ -1685,6 +1685,34 @@ describe('ReplayCodingService', () => {
       expect(codingJobBackendServiceMock.updateCodingJobComment).toHaveBeenCalledWith(1, 100, '');
     });
 
+    it('only updates the replay comment after the dialog save is confirmed', async () => {
+      const pending = new Subject<CodingJob>();
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(pending);
+      service.codingJobId = 100;
+      service.codingJobComment = 'saved';
+      const save = service.saveCodingJobComment(1, 'draft', { waitForConfirmation: true });
+      expect(service.createRecoverySnapshot()).toEqual(expect.objectContaining({
+        codingJobComment: 'saved', codingJobCommentChanged: false
+      }));
+      pending.next({} as CodingJob);
+      await save;
+      expect(service.codingJobComment).toBe('draft');
+      expect(service.hasUnsavedCodingJobComment()).toBe(false);
+    });
+
+    it('does not acknowledge a newer edit when a dialog save completes', async () => {
+      const pending = new Subject<CodingJob>();
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValueOnce(pending)
+        .mockReturnValueOnce(throwError(() => new Error('failed')));
+      service.codingJobId = 100;
+      const save = service.saveCodingJobComment(1, 'dialog', { waitForConfirmation: true });
+      await service.saveCodingJobComment(1, 'latest');
+      pending.next({} as CodingJob);
+      await save;
+      expect(service.codingJobComment).toBe('latest');
+      expect(service.hasUnsavedCodingJobComment()).toBe(true);
+    });
+
     it('captures pending cleared coding job comments in recovery snapshots', async () => {
       const pendingCommentSave = new Subject<CodingJob>();
       codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(pendingCommentSave.asObservable());

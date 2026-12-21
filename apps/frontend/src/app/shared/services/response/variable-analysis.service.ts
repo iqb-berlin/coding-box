@@ -56,7 +56,7 @@ export class VariableAnalysisService implements OnDestroy {
   ]);
 
   get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   createAnalysisJob(

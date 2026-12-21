@@ -43,7 +43,7 @@ describe('VariableAnalysisService', () => {
         {
           provide: AuthService,
           useValue: {
-            getValidToken: jest.fn().mockResolvedValue('mock-token')
+            getValidSession: jest.fn().mockResolvedValue('mock-token')
           }
         }
       ]

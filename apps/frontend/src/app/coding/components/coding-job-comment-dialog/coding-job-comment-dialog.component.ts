@@ -1,5 +1,5 @@
 import {
-  Component, inject, ChangeDetectionStrategy, signal
+  Component, DestroyRef, inject, ChangeDetectionStrategy, signal
 } from '@angular/core';
 import {
   MAT_DIALOG_DATA,
@@ -14,10 +14,15 @@ import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule } from '@ngx-translate/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { recoveryOwner } from '../../../core/services/browser-login';
+import { AuthSessionState } from '../../../core/services/auth-session-state.service';
+import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 
 export interface CodingJobCommentDialogData {
   comment: string;
+  draftKey?: string;
   save: (comment: string) => Promise<void>;
 }
 
@@ -76,6 +81,32 @@ export class CodingJobCommentDialogComponent {
   protected commentText = this.data.comment;
   protected readonly saving = signal(false);
   protected readonly saveFailed = signal(false);
+
+  constructor() {
+    const key = this.data.draftKey;
+    const session = inject(AuthSessionState);
+    const recovery = inject(SessionRecoveryService);
+    const owner = recoveryOwner(session.loggedUser());
+    if (!key || !owner || !recovery.belongsTo(owner)) return;
+
+    this.commentText = recovery.peekDraft<string>(key) ?? this.data.comment;
+    const ownsDialog = () => recoveryOwner(session.loggedUser()) === owner && recovery.belongsTo(owner);
+    const unregister = recovery.registerProvider({
+      key,
+      capture: () => {
+        if (!ownsDialog()) return null;
+        if (this.commentText !== this.data.comment) return this.commentText;
+        recovery.clearDraft(key);
+        return null;
+      }
+    });
+    inject(DestroyRef).onDestroy(unregister);
+    this.dialogRef.beforeClosed().pipe(takeUntilDestroyed()).subscribe(() => {
+      unregister();
+      // On session expiry the accepted identity has already been cleared.
+      if (ownsDialog()) recovery.clearDraft(key);
+    });
+  }
 
   protected async saveComment(): Promise<void> {
     if (this.saving()) return;

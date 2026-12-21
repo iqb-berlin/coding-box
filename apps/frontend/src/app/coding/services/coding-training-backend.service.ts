@@ -87,7 +87,7 @@ export class CodingTrainingBackendService {
   private coderTrainingsInFlight = new Map<number, Observable<CoderTraining[]>>();
 
   private get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   private getWithinTrainingComparisonCacheKey(workspaceId: number, trainingId: number): string {

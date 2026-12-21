@@ -230,7 +230,7 @@ describe('FileService', () => {
       first.flush({});
       expect(progress).toHaveBeenLastCalledWith(33);
       const second = httpMock.expectOne(`${url}/upload-1/chunk/1`);
-      expect(second.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
+      expect(second.request.headers.get('Authorization')).toBeNull();
       second.flush({});
       expect(progress).toHaveBeenLastCalledWith(66);
       const third = httpMock.expectOne(`${url}/upload-1/chunk/2`);
@@ -254,12 +254,12 @@ describe('FileService', () => {
         httpMock.expectOne(`${url}/responses/init`).flush({ uploadId: 'retry', chunkSize: 10, totalChunks: 1 });
         httpMock.expectOne(`${url}/retry/chunk/0`).flush({});
         const first = httpMock.expectOne(`${url}/retry/complete`);
-        expect(first.request.headers.get('Authorization')).toBe('Bearer mock-token');
+        expect(first.request.headers.get('Authorization')).toBeNull();
         first.flush(null, { status: 409, statusText: 'Conflict' });
         jest.mocked(localStorage.getItem).mockReturnValue('refreshed-token');
         jest.advanceTimersByTime(1000);
         const retry = httpMock.expectOne(`${url}/retry/complete`);
-        expect(retry.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
+        expect(retry.request.headers.get('Authorization')).toBeNull();
         retry.flush([{ jobId: 'job' }]);
         expect(received).toHaveBeenCalledWith([{ jobId: 'job' }]);
       } finally {
@@ -374,7 +374,7 @@ describe('FileService', () => {
     external.flush([]);
     load().subscribe();
     const session = httpMock.expectOne(`${mockServerUrl}admin/workspace/1${suffix}`);
-    expect(session.request.headers.get('Authorization')).toBe('Bearer mock-token');
+    expect(session.request.headers.get('Authorization')).toBeNull();
     session.flush([]);
   });
 

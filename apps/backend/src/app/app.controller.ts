@@ -16,6 +16,7 @@ import { WorkspaceUsersService } from './database/services/workspace';
 
 type AuthenticatedRequest = Request & {
   user?: {
+    id?: number;
     identity?: string;
   };
 };
@@ -49,7 +50,8 @@ export class AppController {
 
     this.assertTokenMatchesRequestedIdentity(requestedIdentity, tokenIdentity);
 
-    const user = await this.usersService.findUserByIdentity(requestedIdentity);
+    const user = req.user?.id ? await this.usersService.findUserById(req.user.id) :
+      await this.usersService.findUserByIdentity(requestedIdentity);
     if (!user) {
       throw new NotFoundException(`User with identity ${requestedIdentity} not found`);
     }

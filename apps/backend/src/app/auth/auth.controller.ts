@@ -1,5 +1,5 @@
 import {
-  Controller, Post, Logger, HttpCode, HttpStatus, Get, Query, Res, Req, UnauthorizedException, UseGuards
+  Controller, Post, Delete, Header, Headers, Logger, HttpCode, HttpStatus, Get, Query, Res, Req, UnauthorizedException, UseGuards
 } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import {
@@ -8,13 +8,16 @@ import {
 import { Response } from 'express';
 import { randomBytes } from 'crypto';
 import { OAuth2ClientCredentialsService, ClientCredentialsTokenResponse } from './service/oauth2-client-credentials.service';
-import { OidcAuthService, OidcTokenResponse, OidcUserInfo } from './service/oidc-auth.service';
-import { AuthService } from './service/auth.service';
-import { CreateUserDto } from '../../../../../api-dto/user/create-user-dto';
+import {
+  OidcAuthService, OidcTokenResponse, OidcUserInfo
+} from './service/oidc-auth.service';
+import { assertBrowserRequest, BrowserSessionService } from './service/browser-session.service';
+import type { BrowserSession } from '../../../../../api-dto/browser-session';
 import { normalizeRequestId, type RequestWithRequestId } from '../http/request-id';
 import { AuthFailureException } from './auth-failure.exception';
 import { ValidatedBody } from '../http/validated-body.decorator';
 import type { RequestBody } from '../../../../../api-dto/request-contracts';
+import { isAccountAction, type AccountAction, type AccountActionResult } from '../../../../../api-dto/account-action';
 import { AuthErrorCode } from '../../../../../api-dto/auth-error-dto';
 
 @ApiTags('Authentication')
@@ -27,7 +30,7 @@ export class AuthController {
   constructor(
     private readonly oauth2ClientCredentialsService: OAuth2ClientCredentialsService,
     private readonly oidcAuthService: OidcAuthService,
-    private readonly authService: AuthService
+    private readonly sessions: BrowserSessionService
   ) {}
 
   /**
@@ -216,12 +219,18 @@ export class AuthController {
     required: true,
     description: 'Base64url-encoded SHA-256 challenge for the initiating browser session'
   })
+  @ApiQuery({ name: 'account_action', description: 'Account action or delete_credential:<UUID or otp-id>', required: false })
   async login(
     @Res() res: Response,
     @Query('redirect_uri') redirectUri?: string,
     @Query('browser_challenge') browserChallenge?: string,
-    @Req() request?: RequestWithRequestId
+    @Req() request?: RequestWithRequestId,
+    @Query('account_action') accountAction?: AccountAction
   ): Promise<void> {
+    if (accountAction !== undefined && !isAccountAction(accountAction)) {
+      res.status(HttpStatus.BAD_REQUEST).json({ error: 'Unsupported account action' });
+      return;
+    }
     this.logger.log('Initiating OpenID Connect Provider login');
 
     if (!browserChallenge || !/^[A-Za-z0-9_-]{43}$/.test(browserChallenge)) {
@@ -239,7 +248,8 @@ export class AuthController {
     const stored = await this.oidcAuthService.storePkceVerifier(
       state,
       codeVerifier,
-      browserChallenge
+      browserChallenge,
+      accountAction
     );
     if (!stored) {
       this.logger.error('Failed to store PKCE verifier');
@@ -249,7 +259,7 @@ export class AuthController {
 
     // Get authorization URL with proper OAuth redirect_uri (callback)
     try {
-      const authUrl = this.oidcAuthService.getAuthorizationUrl(state, oAuth2Endpoint, codeChallenge);
+      const authUrl = this.oidcAuthService.getAuthorizationUrl(state, oAuth2Endpoint, codeChallenge, accountAction);
       res.redirect(authUrl);
     } catch (error) {
       if (!(error instanceof AuthFailureException)) throw error;
@@ -262,6 +272,16 @@ export class AuthController {
       });
       res.redirect(this.buildErrorRedirectUrl(redirectUri, error.code, request?.requestId));
     }
+  }
+
+  private accountActionResult(
+    action?: AccountAction, returnedAction?: string, status?: string
+  ): AccountActionResult | undefined {
+    if (!action || (status !== 'success' && status !== 'cancelled' && status !== 'error')) return undefined;
+    // Some providers return only the action name without its credential parameter.
+    const actionName = action.split(':')[0];
+    if (returnedAction !== undefined && returnedAction !== action && returnedAction !== actionName) return undefined;
+    return { action, status };
   }
 
   /**
@@ -277,39 +297,32 @@ export class AuthController {
   })
   @ApiQuery({ name: 'code', description: 'Authorization code from OpenID Connect Provider' })
   @ApiQuery({ name: 'state', description: 'State parameter for security' })
+  @ApiQuery({ name: 'kc_action_status', enum: ['success', 'cancelled', 'error'], required: false })
+  @ApiQuery({ name: 'kc_action', description: 'Account action reported by the provider', required: false })
   async callback(
     @Query('code') code: string,
     @Query('state') state: string,
     @Res() res: Response,
-    @Req() request?: RequestWithRequestId
+    @Req() request?: RequestWithRequestId,
+    @Query('kc_action_status') actionStatus?: string,
+    @Query('kc_action') returnedAction?: string
   ): Promise<void> {
     this.logger.log('Processing OpenID Connect Provider callback');
+
+    let finalRedirectUri;
+    if (typeof state === 'string' && state.includes(':')) {
+      try {
+        finalRedirectUri = decodeURIComponent(state.split(':', 2)[1]);
+      } catch {
+        this.logger.warn('Invalid encoded redirect URI in state');
+      }
+    }
 
     try {
       if (!code) {
         this.logger.error('Authorization code is required');
-        let errorRedirectUri;
-        if (state && typeof state === 'string' && state.includes(':')) {
-          const [, encodedRedirectUri] = state.split(':', 2);
-          try {
-            errorRedirectUri = decodeURIComponent(encodedRedirectUri);
-          } catch (error) {
-            this.logger.warn('Invalid encoded redirect URI in state');
-          }
-        }
-
-        res.redirect(this.buildErrorRedirectUrl(errorRedirectUri));
+        res.redirect(this.buildErrorRedirectUrl(finalRedirectUri));
         return;
-      }
-
-      let finalRedirectUri;
-      if (state && typeof state === 'string' && state.includes(':')) {
-        const [, encodedRedirectUri] = state.split(':', 2);
-        try {
-          finalRedirectUri = decodeURIComponent(encodedRedirectUri);
-        } catch (error) {
-          this.logger.warn('Invalid encoded redirect URI in state');
-        }
       }
 
       if (!state) {
@@ -333,21 +346,6 @@ export class AuthController {
         request?.requestId
       );
 
-      const userInfo = await this.oidcAuthService.getUserInfo(tokenResponse.access_token, request?.requestId);
-
-      const userData: CreateUserDto = {
-        identity: userInfo.sub,
-        username: userInfo.preferred_username,
-        firstName: userInfo.given_name,
-        lastName: userInfo.family_name,
-        email: userInfo.email || '',
-        issuer: this.oidcAuthService.getIssuer(),
-        isAdmin: userInfo.realm_access?.roles?.includes('admin') || false
-      };
-
-      // Store user in database but use OpenID Connect Provider access token directly
-      await this.authService.storeOidcProviderUser(userData);
-
       const redirectUrl = this.resolveAllowedRedirectUrl(finalRedirectUri);
       if (!redirectUrl) {
         this.logger.warn('Refusing to return OIDC tokens for a disallowed redirect URI');
@@ -355,8 +353,9 @@ export class AuthController {
         return;
       }
 
+      const accountActionResult = this.accountActionResult(pkceSession.accountAction, returnedAction, actionStatus);
       const exchangeCode = await this.oidcAuthService.storeTokenExchange(
-        tokenResponse,
+        accountActionResult ? { ...tokenResponse, accountActionResult } : tokenResponse,
         pkceSession.browserChallenge
       );
       if (!exchangeCode) {
@@ -376,26 +375,16 @@ export class AuthController {
         httpStatus: failure?.getStatus() || 500,
         requestId: normalizeRequestId(request?.requestId)
       });
-      // Decode redirect URI from state for error handling too
-      let errorRedirectUri;
-      if (state && typeof state === 'string' && state.includes(':')) {
-        const [, encodedRedirectUri] = state.split(':', 2);
-        try {
-          errorRedirectUri = decodeURIComponent(encodedRedirectUri);
-        } catch (decodeError) {
-          this.logger.warn('Invalid encoded redirect URI in state during error handling');
-        }
-      }
-
-      res.redirect(this.buildErrorRedirectUrl(errorRedirectUri, failure?.code, request?.requestId));
+      res.redirect(this.buildErrorRedirectUrl(finalRedirectUri, failure?.code, request?.requestId));
     }
   }
 
   @Post('exchange')
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Exchange a short-lived login code',
-    description: 'Exchanges the one-time login code from the callback redirect for OIDC tokens'
+    description: 'Exchanges the one-time login code from the callback redirect for a server-side session'
   })
   @ApiOkResponse({
     description: 'Successfully exchanged the one-time login code'
@@ -404,8 +393,11 @@ export class AuthController {
     description: 'Invalid or expired login code'
   })
   async exchangeLoginCode(
-    @ValidatedBody('AuthLoginCodeExchangeRequest') exchangeData: RequestBody<'AuthLoginCodeExchangeRequest'>
-  ): Promise<OidcTokenResponse> {
+    @ValidatedBody('AuthLoginCodeExchangeRequest') exchangeData: RequestBody<'AuthLoginCodeExchangeRequest'>,
+    @Req() request: RequestWithRequestId,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<BrowserSession> {
+    assertBrowserRequest(request);
     const tokenResponse = await this.oidcAuthService.consumeTokenExchange(
       exchangeData?.code,
       exchangeData?.browser_verifier
@@ -414,7 +406,36 @@ export class AuthController {
       throw new UnauthorizedException('Invalid or expired login code');
     }
 
-    return tokenResponse;
+    return this.sessions.open(tokenResponse, request, response);
+  }
+
+  @Post('session')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resume or renew the browser session without exposing provider credentials' })
+  async resume(@Req() request: RequestWithRequestId, @Headers('x-previous-login') revision: string): Promise<BrowserSession> {
+    return this.sessions.resume(request, revision, request.get('X-Check-Provider') === '1');
+  }
+
+  @Delete('session')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'End an idle application session while keeping provider SSO independent' })
+  async expireSession(
+    @Req() request: RequestWithRequestId, @Res({ passthrough: true }) response: Response,
+    @Headers('x-previous-login') revision: string
+  ): Promise<void> {
+    await this.sessions.expire(request, response, revision);
+  }
+
+  @Post('session/logout')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Invalidate the browser session and attempt provider logout' })
+  async endSession(
+    @Req() request: RequestWithRequestId, @Res({ passthrough: true }) response: Response,
+    @Headers('x-previous-login') revision: string
+  ): Promise<{ providerLogout: boolean }> {
+    return this.sessions.logout(request, response, revision);
   }
 
   @Post('refresh')

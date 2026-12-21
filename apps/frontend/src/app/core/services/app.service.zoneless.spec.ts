@@ -34,7 +34,7 @@ describe('AppService auth state without Zone.js', () => {
     });
     service = TestBed.inject(AppService);
     service.loggedUser = { sub: 'identity' };
-    localStorage.setItem('auth_token', 'test-access-token');
+    localStorage.setItem('coding-box-active-login', 'test-login');
     http = TestBed.inject(HttpTestingController);
   });
 

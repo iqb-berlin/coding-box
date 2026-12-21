@@ -21,6 +21,17 @@ describe('reusable replay player', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization, Accept-Encoding');
   });
 
+  it('preserves no-store for a cookie-authenticated player', async () => {
+    const browser = {
+      req: { get: (name: string) => (name === 'X-Coding-Box-Revision' ? 'login' : undefined) },
+      setHeader: jest.fn()
+    } as unknown as Response;
+    findPlayer.mockResolvedValue([{ data: 'html' }]);
+    await controller.findPlayer(4, 'ASPECT-2.0.0', browser, 'player');
+    expect(browser.setHeader).toHaveBeenNthCalledWith(2, 'Cache-Control', 'private, no-store');
+    expect(browser.setHeader).toHaveBeenCalledWith('Vary', 'Authorization, X-Coding-Box-Revision, Accept-Encoding');
+  });
+
   it('keeps missing players out of cache and preserves the replay error code', async () => {
     findPlayer.mockResolvedValue([]);
     await expect(controller.findPlayer(4, 'MISSING', res, 'player')).rejects.toMatchObject({

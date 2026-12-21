@@ -20,7 +20,7 @@ export class SystemSettingsService {
   private readonly serverUrl = inject(SERVER_URL);
 
   private get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   getContentPoolSettings(): Observable<ContentPoolSettings> {

@@ -5,10 +5,11 @@ import {
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { Subject } from 'rxjs';
+import { firstValueFrom, Subject } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { NoteDialogComponent } from './note-dialog.component';
 import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
+import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { AppService } from '../../../core/services/app.service';
 import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 
@@ -52,7 +53,7 @@ describe('NoteDialogComponent zoneless mutations', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: UnitNoteService, useValue: { createUnitNote, deleteUnitNote } },
-        { provide: AppService, useValue: { selectedWorkspaceId: 1 } }
+        { provide: AppService, useValue: { selectedWorkspaceId: 1, loggedUser: { sub: 'owner' } } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(NotesDialogHostComponent);
@@ -72,6 +73,30 @@ describe('NoteDialogComponent zoneless mutations', () => {
     await fixture.whenStable();
     return TestBed.inject(MatDialog).openDialogs[0] as MatDialogRef<NoteDialogComponent>;
   }
+
+  it.each(['owner', 'other'])('restores an interrupted note only to its owner on reopening as %s', async account => {
+    const recovery = TestBed.inject(SessionRecoveryService);
+    const app = TestBed.inject(AppService);
+    recovery.setOwnerId('owner');
+    const dialog = await openDialog();
+    const input = () => document.querySelector('coding-box-note-dialog textarea') as HTMLTextAreaElement;
+    input().value = 'Unfertige Notiz';
+    input().dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    recovery.captureRegisteredDrafts();
+    app.needsReAuthentication = true;
+    const closed = firstValueFrom(dialog.afterClosed());
+    dialog.close();
+    await closed;
+    await fixture.whenStable();
+
+    app.loggedUser = { sub: account };
+    app.needsReAuthentication = false;
+    recovery.setOwnerId(account);
+    await openDialog();
+    expect(input().value).toBe(account === 'owner' ? 'Unfertige Notiz' : '');
+    expect(createUnitNote).not.toHaveBeenCalled();
+  });
 
   it('renders a delayed added note and clears the input without another interaction', async () => {
     const dialogRef = await openDialog();

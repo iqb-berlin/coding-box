@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { of } from 'rxjs';
+import { AuthSessionState } from './auth-session-state.service';
 import { DecodedToken } from './auth.models';
 import { AppService, AuthDataRefreshOutcome } from './app.service';
 import { LogoService } from './logo.service';
@@ -486,6 +487,19 @@ describe('AppService', () => {
       service.clearAuthState();
 
       expect(sessionRecoveryService.peekDraft('active-form')).toBeNull();
+    });
+
+    it('clears only the expired account session while an independent replay remains usable', () => {
+      const session = TestBed.inject(AuthSessionState);
+      session.establish({ sub: 'owner' });
+      const unregister = session.registerReplayToken(() => true);
+      service.requireReAuthentication('/replay/person/UNIT');
+      expect(session.isLoggedIn()).toBe(false);
+      expect(service.needsReAuthentication).toBe(false);
+      expect(service.authBootstrapStatus).toBe('ready');
+      unregister();
+      service.requireReAuthentication('/replay/person/UNIT');
+      expect(service.needsReAuthentication).toBe(true);
     });
 
     it('should clear auth state and mark reauthentication as required', () => {

@@ -211,7 +211,7 @@ describe('OIDC JWT verification over HTTP', () => {
         firstName: 'Test',
         lastName: 'User',
         isAdmin: true
-      });
+      }, expect.objectContaining({ admin: true }));
     }
     expect(users.createOidcProviderUser).toHaveBeenCalledTimes(2);
   });

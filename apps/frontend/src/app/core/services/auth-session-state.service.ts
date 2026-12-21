@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BehaviorSubject } from 'rxjs';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
 import { CreateUserDto } from '../../../../../../api-dto/user/create-user-dto';
+import { ACTIVE_LOGIN } from './browser-login';
 import { DecodedToken } from './auth.models';
 
 export const DEFAULT_AUTH_DATA: AuthDataDto = {
@@ -34,7 +35,23 @@ export class AuthSessionState {
   readonly loggedUser = computed(() => this.identity().claims);
   readonly userProfile = computed(() => this.identity().profile);
 
+  acceptedRevision: string | null = null;
+  private replayHasOwnToken?: () => boolean;
+
+  // The current replay owns the live token, even after a refresh removes it from the URL.
+  registerReplayToken(check: () => boolean): () => void {
+    this.replayHasOwnToken = check;
+    return () => {
+      if (this.replayHasOwnToken === check) this.replayHasOwnToken = undefined;
+    };
+  }
+
+  isStandaloneReplay(url?: string): boolean {
+    return !!url && /^\/(?:replay|print-view)(?:[/?#]|$)/.test(url) && this.replayHasOwnToken?.() === true;
+  }
+
   establish(claims: DecodedToken | undefined): void {
+    this.acceptedRevision = localStorage.getItem(ACTIVE_LOGIN);
     this.identity.set({
       credentialsAvailable: true,
       accepted: true,
@@ -70,6 +87,7 @@ export class AuthSessionState {
   }
 
   clear(): void {
+    this.acceptedRevision = null;
     this.identity.set(emptyIdentity());
     this.authDataSubject.next(DEFAULT_AUTH_DATA);
   }

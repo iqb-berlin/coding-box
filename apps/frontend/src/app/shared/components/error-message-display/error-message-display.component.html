@@ -30,15 +30,19 @@
     <div class="error-content">
       <mat-icon class="error-icon">login</mat-icon>
       <div class="error-text">
-        <h3>{{ 'error.auth_login_failed_title' | translate }}</h3>
-        <p>{{ (failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : failure.code === 'provider-unavailable' ? 'error.auth_provider_unavailable_message' : 'error.auth_login_failed_message') | translate }}</p>
+        <h3>{{ (appService.isLoggedIn ? 'ui-text.my-account.result.error' : 'error.auth_login_failed_title') | translate }}</h3>
+        <p>{{ (failure.code === 'account-conflict' ? 'error.auth_account_conflict' : failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : failure.code === 'provider-unavailable' ? 'error.auth_provider_unavailable_message' : 'error.auth_login_failed_message') | translate }}</p>
         @if (failure.requestId) {
         <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
         }
       </div>
     </div>
     <div class="error-actions">
-      <button mat-raised-button color="primary" (click)="handleLogin()">{{ 'error.login_button' | translate }}</button>
+      @if (appService.isLoggedIn) {
+        <button mat-button (click)="appService.clearLoginFailure()">{{ 'common.close' | translate }}</button>
+      } @else {
+        <button mat-raised-button color="primary" (click)="handleLogin()">{{ 'error.login_button' | translate }}</button>
+      }
     </div>
   </div>
   }
@@ -49,7 +53,11 @@
       <mat-icon class="error-icon">cloud_off</mat-icon>
       <div class="error-text">
         <h3>{{ (authService.refreshFailure() ? 'error.auth_refresh_unavailable_title' : 'error.auth_provider_unavailable_title') | translate }}</h3>
+        @if (failure.code === 'account-conflict') {
+        <p>{{ 'error.auth_account_conflict' | translate }}</p>
+        } @else {
         <p>{{ (failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : authService.refreshFailure() ? 'error.auth_refresh_unavailable_message' : 'error.auth_provider_unavailable_message') | translate }}</p>
+        }
         @if (failure.requestId) {
         <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
         }

@@ -3,6 +3,7 @@ import { Params } from '@angular/router';
 import { firstValueFrom, Subject, takeUntil } from 'rxjs';
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { AppService } from '../../../core/services/app.service';
+import { AuthSessionState } from '../../../core/services/auth-session-state.service';
 import {
   CODING_JOB_WORKSPACE_TOKEN_SCOPES,
   REPLAY_WORKSPACE_TOKEN_SCOPES,
@@ -21,10 +22,21 @@ export class ReplayAuthSessionService {
   private readonly app = inject(AppService);
   private readonly requests = new Map<string, TokenRefresh>();
   private destroyed = false;
+  private standaloneWorkspace = 0;
   token = '';
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.destroy());
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(inject(AuthSessionState).registerReplayToken(() => (
+      !this.destroyed && this.standaloneWorkspace > 0 && validateToken(this.token, this.standaloneWorkspace).isValid
+    )));
+    destroyRef.onDestroy(() => this.destroy());
+  }
+
+  beginRoute(params: Params): void {
+    this.token = params.auth || '';
+    const workspaceId = Number(params.workspaceId) || this.workspaceFromToken(this.token);
+    this.standaloneWorkspace = this.token && !this.isCodingRoute(params) ? workspaceId : 0;
   }
 
   workspaceFromToken(token?: string): number {
@@ -36,18 +48,28 @@ export class ReplayAuthSessionService {
     }
   }
 
+  private isCodingRoute(params: Params): boolean {
+    return !!params.codingJobId || String(params.mode || '').startsWith('coding');
+  }
+
   scopesForRoute(params: Params): WorkspaceTokenScope[] {
-    return params.codingJobId || String(params.mode || '').startsWith('coding') ?
-      CODING_JOB_WORKSPACE_TOKEN_SCOPES : REPLAY_WORKSPACE_TOKEN_SCOPES;
+    return this.isCodingRoute(params) ? CODING_JOB_WORKSPACE_TOKEN_SCOPES : REPLAY_WORKSPACE_TOKEN_SCOPES;
   }
 
   canLoad(workspaceId: number): boolean {
-    return !this.destroyed && Number.isFinite(workspaceId) && workspaceId > 0 &&
-      (!!this.token || this.app.hasStoredAuthToken());
+    if (this.destroyed || !Number.isSafeInteger(workspaceId) || workspaceId <= 0) return false;
+    const accountAvailable = this.app.hasStoredAuthToken();
+    const replay = validateToken(this.token, workspaceId);
+    // Requests with an explicit replay token never fall back to the account session.
+    return this.token ? replay.isValid : accountAvailable;
+  }
+
+  private canRequestToken(workspaceId: number): boolean {
+    return !this.destroyed && this.app.hasStoredAuthToken() && Number.isSafeInteger(workspaceId) && workspaceId > 0;
   }
 
   canRefresh(workspaceId: number, validation = this.validation()): boolean {
-    return !this.destroyed && !!workspaceId && !!this.token && this.app.hasStoredAuthToken() &&
+    return this.canRequestToken(workspaceId) &&
       (validation.isValid || validation.errorType === 'token_expired') &&
       this.workspaceFromToken(this.token) === workspaceId;
   }
@@ -69,7 +91,7 @@ export class ReplayAuthSessionService {
     scopes: WorkspaceTokenScope[],
     canApply: () => boolean
   ): Promise<boolean> {
-    if (this.destroyed || !this.app.hasStoredAuthToken()) return false;
+    if (!this.canRequestToken(workspaceId)) return false;
     const key = this.key(workspaceId, scopes);
     let entry = this.requests.get(key);
     if (!entry) {

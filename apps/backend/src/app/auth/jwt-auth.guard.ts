@@ -1,6 +1,7 @@
 import { ExecutionContext, Injectable } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { Reflector } from '@nestjs/core';
+import { acceptBrowserSession } from './browser-session.guard';
 import { assertWorkspaceApiTokenScopes } from './workspace-token';
 import { getAuthProviderFailure } from './auth-provider-errors';
 
@@ -19,7 +20,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 
   override async canActivate(context: ExecutionContext): Promise<boolean> {
-    const canActivate = await super.canActivate(context);
+    const canActivate = acceptBrowserSession(context) || await super.canActivate(context);
     if (!canActivate) {
       return false;
     }

@@ -95,16 +95,12 @@ describe('AccessLevelGuard (Backend)', () => {
   });
 
   describe('Security Validation - System Admin Bypass', () => {
-    it('should allow access when JWT admin claim is true', async () => {
+    it('checks current database privileges even with an older admin claim', async () => {
       reflector.get.mockReturnValue(4);
-      const context = createMockExecutionContext('4fecd283-bd64-4930-aee8-07e58df323bf', '123', 4, true);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-      expect(usersService.findUserByIdentity).not.toHaveBeenCalled();
-      expect(usersService.getUserIsAdmin).not.toHaveBeenCalled();
-      expect(usersService.getUserAccessLevel).not.toHaveBeenCalled();
+      usersService.getUserIsAdmin.mockResolvedValue(false);
+      usersService.getUserAccessLevel.mockResolvedValue(null);
+      await expect(guard.canActivate(createMockExecutionContext(1, '123', 4, true))).rejects.toThrow(ForbiddenException);
+      expect(usersService.getUserIsAdmin).toHaveBeenCalledWith(1);
     });
 
     it('should allow system admin to access any workspace', async () => {

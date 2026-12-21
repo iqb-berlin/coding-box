@@ -29,15 +29,19 @@ import {
 } from './http-error-context';
 import { AppService } from '../services/app.service';
 import { BackendOutageService } from '../services/backend-outage.service';
+import { SESSION_HEADER } from '../../../../../../api-dto/browser-session';
+import { browserSessionHeaders } from '../services/browser-login';
 import { AuthService } from '../services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
 
 const AUTH_ENDPOINTS_WITHOUT_ACCESS_TOKEN = [
   '/auth/exchange',
+  '/auth/session',
   '/auth/refresh',
   '/auth/login',
   '/auth/logout',
-  '/auth/profile'
+  '/auth/profile',
+  '/auth/validate'
 ];
 
 type AuthResponseSession = {
@@ -82,7 +86,7 @@ export const authInterceptor: HttpInterceptorFn = (
                 const session: AuthResponseSession = {
                   requestGeneration: sessionGeneration,
                   currentGeneration: authService.getSessionGeneration(),
-                  token: authService.getToken()
+                  token: authService.getLoginRevision()
                 };
                 const staleSessionAuthError = isStaleSessionAuthError(req, modifiedReq, error.status, serverUrl, session);
                 suppressGlobalErrorMessage = req.context.get(SUPPRESS_GLOBAL_HTTP_ERROR) ||
@@ -158,7 +162,7 @@ function isStaleSessionAuthError(
   return isBackendRequest(req.url, serverUrl) && (status === 401 || status === 403) &&
     (session.requestGeneration !== session.currentGeneration ||
       (status === 401 && !isRequestWithoutAccessToken(req, serverUrl) &&
-        modifiedReq.headers.get('Authorization') !== (session.token ? `Bearer ${session.token}` : null)));
+        modifiedReq.headers.get(SESSION_HEADER) !== session.token));
 }
 
 function isCurrentProtectedBackendRequest(
@@ -166,7 +170,7 @@ function isCurrentProtectedBackendRequest(
 ): boolean {
   return isBackendRequest(req.url, serverUrl) && !isRequestWithoutAccessToken(req, serverUrl) &&
     session.requestGeneration === session.currentGeneration && !!session.token &&
-    modifiedReq.headers.get('Authorization') === `Bearer ${session.token}`;
+    modifiedReq.headers.get(SESSION_HEADER) === session.token;
 }
 
 function shouldHandleAuthErrorGlobally(req: HttpRequest<unknown>, status: number): boolean {
@@ -221,7 +225,6 @@ function getRequestWithAuthHeader(
   const authorizationHeader = req.headers.get('Authorization');
   const shouldPreserveExplicitAuthorization =
     authorizationHeader &&
-    authorizationHeader !== `Bearer ${authService.getToken()}` &&
     authorizationHeader !== 'Bearer null' &&
     authorizationHeader !== 'Bearer undefined';
 
@@ -234,26 +237,25 @@ function getRequestWithAuthHeader(
   }
 
   const sessionGeneration = authService.getSessionGeneration();
-  const storedToken = authService.getToken();
-  const storedRefreshToken = authService.getRefreshToken();
-  const hadStoredSession = !!(storedToken || storedRefreshToken);
+  const storedToken = authService.getLoginRevision();
+  const hadStoredSession = !!storedToken;
 
-  return from(authService.getValidToken())
+  return from(authService.getValidSession())
     .pipe(
       catchError(error => {
-        if (error instanceof AuthRefreshUnavailableError) {
+        if (error instanceof AuthRefreshUnavailableError || error instanceof AuthRequestCancelledError) {
           return throwError(() => error);
         }
         if (sessionGeneration === authService.getSessionGeneration() &&
-          storedToken === authService.getToken() && storedRefreshToken === authService.getRefreshToken()) {
+          storedToken === authService.getLoginRevision()) {
           appService.requireReAuthentication(router.url);
         }
         return throwError(() => new AuthRequestCancelledError());
       }),
       switchMap(token => {
         if ((hadStoredSession && sessionGeneration !== authService.getSessionGeneration()) ||
-          (!token && (hadStoredSession || authService.getToken() || authService.getRefreshToken())) ||
-          (token && token !== authService.getToken())) {
+          (!token && (hadStoredSession || authService.getLoginRevision())) ||
+          (token && token !== authService.getLoginRevision())) {
           return throwError(() => new AuthRequestCancelledError());
         }
 
@@ -264,9 +266,8 @@ function getRequestWithAuthHeader(
         }
 
         return of(req.clone({
-          setHeaders: {
-            Authorization: `Bearer ${token}`
-          }
+          headers: req.headers.delete('Authorization'),
+          setHeaders: browserSessionHeaders(token)
         }));
       })
     );
@@ -298,7 +299,7 @@ function isBackendRequest(url: string, serverUrl: string): boolean {
 
 function isRequestWithoutAccessToken(req: HttpRequest<unknown>, serverUrl: string): boolean {
   const backendPath = getBackendRelativePath(req.url, serverUrl);
-  return (req.method === 'GET' && /^\/legal-notice\/?$/.test(backendPath)) ||
+  return (req.method === 'GET' && /^\/(?:legal-notice|system-notifications\/active)\/?$/.test(backendPath)) ||
     AUTH_ENDPOINTS_WITHOUT_ACCESS_TOKEN.some(endpoint => backendPath === endpoint ||
       backendPath.startsWith(`${endpoint}/`));
 }

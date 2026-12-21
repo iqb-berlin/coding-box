@@ -290,6 +290,29 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.get('@submit.all').should('have.length', 0);
   });
 
+  it('restores a rejected job comment for manual retry after signing back in', () => {
+    stubCodingSession(2);
+    cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
+    cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 401, body: {} }).as('expired');
+    const dialog = 'coding-box-coding-job-comment-dialog';
+    cy.visit('/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding');
+    cy.get('.comment-button').click();
+    cy.get(dialog).find('textarea').type('Mein Entwurf');
+    cy.contains(dialog + ' button', 'Speichern').click();
+    cy.wait('@expired');
+    cy.get('.re-authentication').should('be.visible');
+    cy.get(dialog).should('not.exist');
+    // The authentication fixture establishes the same identity on the next page load.
+    cy.reload();
+    cy.get('.comment-button').click();
+    cy.get(dialog).find('textarea').should('have.value', 'Mein Entwurf');
+    cy.get('@retry.all').should('have.length', 0);
+    cy.contains(dialog + ' button', 'Speichern').click();
+    cy.wait('@retry').its('request.body.comment').should('equal', 'Mein Entwurf');
+    cy.get(dialog).should('not.exist');
+    cy.window().then(win => expect(win.sessionStorage.getItem('coding-box-session-recovery:coding-job-comment:5:77')).to.equal(null));
+  });
+
   it('waits for the comment to be saved and allows a retry before showing completion', () => {
     const release = startFinalSave();
     cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
@@ -338,6 +361,24 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.get('@submit.all').should('have.length', 0);
   });
 
+  it('never pauses an active job with the next user’s credentials on reload', () => {
+    stubCodingSession(2);
+    cy.visit('/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding');
+    cy.get('coding-box-code-selector').should('be.visible');
+    cy.mockKeycloakAuthentication('next-user');
+    cy.stubWorkspace({ workspaceId: 5, identity: 'next-user', workspaceName: 'Next workspace' });
+    cy.window().then(win => {
+      // Observe fetch in the old document, even if navigation aborts the request.
+      cy.spy(win, 'fetch').as('oldTabFetch');
+      const sibling = win.document.createElement('iframe');
+      win.document.body.appendChild(sibling);
+      sibling.contentWindow!.localStorage.setItem('coding-box-active-login', 'next-user');
+      sibling.remove();
+    });
+    cy.get('.workspace-list').should('contain.text', 'Next workspace');
+    cy.get('@oldTabFetch').should('not.have.been.calledWithMatch', Cypress.sinon.match(/coding-job\/77\/pause/));
+  });
+
   it('restores unsaved coding notes and the selected case before loading the player', () => {
     stubCodingSession(2);
     cy.intercept('POST', '**/coding-job/77/notes', { delay: 150, body: {} }).as('recoveredNotes');
@@ -345,7 +386,7 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {
       onBeforeLoad(win) {
         win.sessionStorage.setItem('coding-box-session-recovery:replay-active-coding-state', JSON.stringify({
-          key: 'replay-active-coding-state', version: 1, createdAt: Date.now(), expiresAt: Date.now() + 60000,
+          key: 'replay-active-coding-state', version: 1, ownerId: JSON.stringify(['https://issuer.example', 'e2e-user']), createdAt: Date.now(), expiresAt: Date.now() + 60000,
           data: { workspaceId: 5, codingJobId: 77, mode: 'coding', currentUnitIndex: 1,
             testPerson: 'personA@code@booklet', unitId: 'UNIT', page: '1', originResponseId: null,
             coding: { codingJobId: 77, currentVariableId: 'VAR2', selectedCodes: [], pendingSelections: [],
