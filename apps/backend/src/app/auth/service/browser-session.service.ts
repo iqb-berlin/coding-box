@@ -1,6 +1,7 @@
 import {
   ForbiddenException, Injectable, ServiceUnavailableException
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
 import { createHash, randomBytes } from 'node:crypto';
@@ -12,6 +13,7 @@ import { ADMIN_VALIDITY_SECONDS, hasSystemAdmin } from '../../database/services/
 import { RequestWithRequestId } from '../../http/request-id';
 import { AuthFailureException } from '../auth-failure.exception';
 import { JwtStrategy } from '../jwt.strategy';
+import { BrowserSessionCipher } from './browser-session-cipher';
 import { LoginExchange, OidcAuthService } from './oidc-auth.service';
 
 interface SessionRecord extends BrowserSession {
@@ -49,22 +51,27 @@ export function assertBrowserRequest(request: RequestWithRequestId): void {
   }
 }
 
-function sessionKey(request: RequestWithRequestId, revision: string): string {
+function sessionKey(request: RequestWithRequestId, revision: string, cipher: BrowserSessionCipher): string {
   const name = `${cookieName(revision)}=`;
   const value = request.headers.cookie?.split(';').map(part => part.trim())
     .find(part => part.startsWith(name))?.slice(name.length);
-  if (!value || !/^[\w-]{43}$/.test(value)) throw invalid();
-  return `oidc:session:${digest(value)}`;
+  if (!value) throw invalid();
+  return cipher.lookup(value, revision);
 }
 
 @Injectable()
 export class BrowserSessionService {
+  private readonly cipher: BrowserSessionCipher;
+
   constructor(
     @InjectRedis() private readonly redis: Redis,
     private readonly oidc: OidcAuthService,
     private readonly jwt: JwtStrategy,
-    private readonly users: UsersService
-  ) {}
+    private readonly users: UsersService,
+    config: ConfigService
+  ) {
+    this.cipher = new BrowserSessionCipher(config.getOrThrow<string>('JWT_SECRET'));
+  }
 
   private assertSameLogin(previous: SessionRecord, sub: string, issuer: string, sid?: string): void {
     if (previous.profile.sub !== sub || previous.profile.iss !== issuer ||
@@ -109,18 +116,18 @@ export class BrowserSessionService {
   async open(tokens: LoginExchange, request: RequestWithRequestId, response: Response): Promise<BrowserSession> {
     assertBrowserRequest(request);
     const session = await this.build(tokens, request);
-    const secret = randomBytes(32).toString('base64url');
+    const { cookie, key } = this.cipher.issue(session.revision);
     const old = request.get('X-Previous-Login');
     if (old) await this.discard(old, request, response);
-    await this.redis.set(`oidc:session:${digest(secret)}`, JSON.stringify(session), 'EX', ttl);
-    response.cookie(cookieName(session.revision), secret, cookieOptions);
+    await this.redis.set(key, this.cipher.encode(key, session), 'EX', ttl);
+    response.cookie(cookieName(session.revision), cookie, cookieOptions);
     return { revision: session.revision, profile: session.profile, accountActionResult: tokens.accountActionResult };
   }
 
-  private async current(key: string, revision: string): Promise<SessionRecord> {
+  private async current(key: string, revision: string): Promise<SessionRecord & { stored: string }> {
     const raw = await this.redis.get(key);
     if (!raw) throw invalid();
-    const session: SessionRecord = JSON.parse(raw);
+    const session = this.cipher.decode<SessionRecord>(key, raw);
     if (session.revision !== revision || session.profile.iss !== this.oidc.getIssuer()) throw invalid();
     const account = await this.users.sessionAccount(session.profile.iss, session.profile.sub);
     if (!account || account.id !== session.userId || account.sessionVersion !== session.version ||
@@ -128,12 +135,12 @@ export class BrowserSessionService {
       await this.redis.del(key);
       throw invalid();
     }
-    return session;
+    return { ...session, stored: raw };
   }
 
   async authenticate(request: RequestWithRequestId, revision: string): Promise<SessionRecord> {
     assertBrowserRequest(request);
-    const key = sessionKey(request, revision);
+    const key = sessionKey(request, revision, this.cipher);
     const session = await this.current(key, revision);
     if (session.profile.exp * 1000 <= Date.now()) throw invalid();
     return session;
@@ -149,7 +156,7 @@ export class BrowserSessionService {
 
   async resume(request: RequestWithRequestId, revision: string, checkProvider: boolean): Promise<BrowserSession> {
     assertBrowserRequest(request);
-    const key = sessionKey(request, revision);
+    const key = sessionKey(request, revision, this.cipher);
     const current = await this.current(key, revision);
     const { exp, iat } = current.profile;
     const renew = exp - Math.min(30, (exp - iat) / 10) <= Date.now() / 1000;
@@ -165,13 +172,13 @@ export class BrowserSessionService {
         await this.redis.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end',
           1,
           key,
-          JSON.stringify(current));
+          current.stored);
       }
       throw error;
     }
   }
 
-  private async renew(key: string, previous: SessionRecord, request: RequestWithRequestId): Promise<SessionRecord> {
+  private async renew(key: string, previous: SessionRecord & { stored: string }, request: RequestWithRequestId): Promise<SessionRecord> {
     if (!previous.refresh) throw invalid();
     const lock = `${key}:renew`;
     const owner = randomBytes(16).toString('hex');
@@ -180,7 +187,7 @@ export class BrowserSessionService {
       if (await this.redis.set(lock, owner, 'PX', 20000, 'NX')) {
         try {
           const latest = await this.current(key, previous.revision);
-          if (latest.access !== previous.access) return latest;
+          if (latest.stored !== previous.stored) return latest;
           const tokens = await this.oidc.refreshToken(previous.refresh, request.requestId);
           const next = await this.build(tokens, request, previous);
           const stored = await this.redis.eval(
@@ -189,9 +196,9 @@ export class BrowserSessionService {
             2,
             key,
             lock,
-            JSON.stringify(previous),
+            previous.stored,
             owner,
-            JSON.stringify(next)
+            this.cipher.encode(key, next)
           );
           if (!stored) throw invalid();
           return next;
@@ -208,9 +215,9 @@ export class BrowserSessionService {
     const name = cookieName(revision);
     response.clearCookie(name, cookieOptions);
     let key: string;
-    try { key = sessionKey(request, revision); } catch { return null; }
+    try { key = sessionKey(request, revision, this.cipher); } catch { return null; }
     const raw = await this.redis.getdel(key);
-    return raw ? JSON.parse(raw) : null;
+    return raw ? this.cipher.decode<SessionRecord>(key, raw) : null;
   }
 
   async expire(request: RequestWithRequestId, response: Response, revision: string): Promise<void> {

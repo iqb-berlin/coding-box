@@ -1,7 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { ForbiddenException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Response } from 'express';
 import Redis from 'ioredis';
+import { BrowserSessionCipher } from './browser-session-cipher';
 import { BrowserSessionService } from './browser-session.service';
 import { RequestWithRequestId } from '../../http/request-id';
 import { AuthFailureException } from '../auth-failure.exception';
@@ -26,7 +28,11 @@ withRedis('Browser sessions across API replicas', () => {
   };
   const jwt = { verifySessionToken: jest.fn(), validate: jest.fn().mockResolvedValue({ id: 8 }) };
   const users = { sessionAccount: jest.fn() };
-  const [first, second] = clients.map(redis => new BrowserSessionService(redis, oidc as never, jwt as never, users as never));
+  const root = randomUUID();
+  const cipher = new BrowserSessionCipher(root);
+  const [first, second] = clients.map(redis => new BrowserSessionService(
+    redis, oidc as never, jwt as never, users as never, new ConfigService({ JWT_SECRET: root })
+  ));
   const cookie = jest.fn();
   const response = { cookie, clearCookie: jest.fn() } as unknown as Response;
   const makeRequest = (value = '', site = 'same-origin') => ({
@@ -65,6 +71,18 @@ withRedis('Browser sessions across API replicas', () => {
     await first.logout(request, response, revision);
   });
 
+  it('stores encrypted credentials and binds both envelopes to their intended session', async () => {
+    const value = cookie.mock.calls[0][1];
+    const key = cipher.lookup(value, revision);
+    const stored = await clients[0].get(key);
+    expect(stored).toBeTruthy();
+    expect(stored).not.toMatch(/access-value|refresh-value|subject/);
+    expect(cipher.decode(key, stored!)).toMatchObject({ access: 'access-value', refresh: 'refresh-value' });
+    expect(() => cipher.decode('other-session', stored!)).toThrow(AuthFailureException);
+    expect(() => cipher.lookup(value, 'other-login')).toThrow(AuthFailureException);
+    expect(() => new BrowserSessionCipher(randomUUID()).lookup(value, revision)).toThrow(AuthFailureException);
+  });
+
   it('rejects cross-origin calls and a public revision without its HttpOnly cookie', async () => {
     await expect(second.authenticate(makeRequest(request.headers.cookie, 'cross-site'), revision)).rejects.toThrow(ForbiddenException);
     await expect(second.authenticate(makeRequest(), revision)).rejects.toThrow(AuthFailureException);
@@ -92,7 +110,7 @@ withRedis('Browser sessions across API replicas', () => {
   });
 
   it('keeps the absolute session deadline through renewal and rejects expired cookies', async () => {
-    const key = `oidc:session:${createHash('sha256').update(cookie.mock.calls[0][1]).digest('hex')}`;
+    const key = cipher.lookup(cookie.mock.calls[0][1], revision);
     const deadline = await clients[0].pexpiretime(key);
     expect(deadline - Date.now()).toBeGreaterThan(7 * 3600_000);
     expect(deadline - Date.now()).toBeLessThanOrEqual(8 * 3600_000 + 5000);
