@@ -41,10 +41,20 @@ withPostgres('OIDC identity and role synchronization in PostgreSQL', () => {
     )));
     expect(new Set(ids).size).toBe(1);
     expect(await repository.count()).toBe(1);
+    await source.query(`CREATE TABLE "${schema}".workspace_user (
+      workspace_id int, user_id int REFERENCES "${schema}"."user" (id), access_level int)`);
+    await source.query(`CREATE TABLE "${schema}".coding_job_coder (
+      coding_job_id int, user_id int REFERENCES "${schema}"."user" (id))`);
+    await source.query(`INSERT INTO "${schema}".workspace_user VALUES (12, $1, 1)`, [ids[0]]);
+    await source.query(`INSERT INTO "${schema}".coding_job_coder VALUES (77, $1)`, [ids[0]]);
     await expect(service.createOidcProviderUser({ ...profile, username: 'renamed' })).resolves.toBe(ids[0]);
     await expect(service.createOidcProviderUser({ ...profile, username: '' })).resolves.toBe(ids[0]);
     await expect(service.syncKeycloakUser({ ...profile, username: 'renamed', issuer: 'other' })).rejects.toThrow(ConflictException);
     await expect(service.createOidcProviderUser({ ...profile, username: 'renamed', identity: 'different' })).rejects.toThrow(ConflictException);
+    const assignments = await source.query(`SELECT w.workspace_id, w.access_level, c.coding_job_id
+      FROM "${schema}"."user" u JOIN "${schema}".workspace_user w ON w.user_id = u.id
+      JOIN "${schema}".coding_job_coder c ON c.user_id = u.id WHERE u.username = $1`, ['renamed']);
+    expect(assignments).toEqual([{ workspace_id: 12, access_level: 1, coding_job_id: 77 }]);
     expect(await repository.findOneByOrFail({ id: ids[0] })).toMatchObject({
       username: 'renamed', identity: 'subject', issuer: 'issuer', isAdmin: false
     });
