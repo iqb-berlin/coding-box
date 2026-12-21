@@ -72,6 +72,10 @@ export class WorkspaceJobService {
 
     try {
       const state = await job.getState();
+      if (queueName === 'data-export' && state !== 'completed' && state !== 'failed') {
+        const result = await this.exportCancellation.cancel(job);
+        return result === 'requested' || result === 'removed';
+      }
       const removableStates = ['waiting', 'prioritized', 'delayed', 'paused', 'completed', 'failed', 'cancelled'];
       if (removableStates.includes(state)) {
         if (queueName === 'database-export') return await this.removeOrCancelDatabaseExport(job, workspaceId);
@@ -80,10 +84,6 @@ export class WorkspaceJobService {
       }
 
       if (state !== 'active') return false;
-      if (queueName === 'data-export') {
-        await this.exportCancellation.mark(job, requireJobId(job));
-        return true;
-      }
       if (queueName === 'database-export') {
         await job.updateData({ ...job.data, isCancelled: true });
         return true;

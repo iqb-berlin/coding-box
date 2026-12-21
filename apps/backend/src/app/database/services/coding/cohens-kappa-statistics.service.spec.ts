@@ -131,6 +131,27 @@ describe('CohensKappaStatisticsService with the production calculator', () => {
     expect(result.workspaceSummary.averageKappa).toBe(0.458);
   });
 
+  it('keeps first-seen pair order and only collects metadata for shared cases', async () => {
+    const shared = makeItem(1, [1, 0]);
+    shared.coderResults.reverse();
+    shared.coderResults[0].trainingId = 42;
+    shared.coderResults[0].trainingLabel = 'Group B';
+    const single = makeItem(2, [1]);
+    single.coderResults[0].jobName = 'Unshared job';
+    single.coderResults[0].coderName = 'Updated name';
+    query.getCodedVariablesForKappa.mockResolvedValue([shared, single]);
+    const result = await service.buildStatistics(5, { ...options, excludeTrainings: false });
+    expect(result.variables[0].coderPairs).toEqual([expect.objectContaining({
+      coder1Id: 2,
+      coder2Id: 1,
+      coder2Name: 'Updated name',
+      jobNames: ['Job 1', 'Job 2'],
+      jobDefinitionIds: [20, 21],
+      trainingIds: [42],
+      trainingLabels: ['Group B']
+    })]);
+  });
+
   it('uses score availability including zero scores when codes are missing', async () => {
     query.getCodedVariablesForKappa.mockResolvedValue([
       makeItem(1, [null, null], 'UNIT', 'VAR', [0, 0]),

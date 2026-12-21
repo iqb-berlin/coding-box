@@ -63,6 +63,38 @@ describe('CodingJobBackendService', () => {
     httpMock.verify();
   });
 
+  it('reads current authorization for each job action and prepares browser links separately', async () => {
+    const url = `${mockServerUrl}admin/workspace/5/coding/export/job/export-1`;
+    service.getExportJobStatus(5, 'export-1').subscribe();
+    const status = httpMock.expectOne({ method: 'GET', url });
+    expect(status.request.headers.get('Authorization')).toBe('Bearer mock-token');
+    status.flush({ status: 'processing', progress: 30 });
+    jest.mocked(localStorage.getItem).mockReturnValue('updated');
+
+    service.cancelExportJob(5, 'export-1').subscribe();
+    const cancel = httpMock.expectOne({ method: 'POST', url: `${url}/cancel` });
+    expect(cancel.request.body).toEqual({});
+    expect(cancel.request.headers.get('Authorization')).toBe('Bearer updated');
+    cancel.flush({ success: true, message: 'requested' });
+
+    service.downloadExportFile(5, 'export-1').subscribe();
+    const download = httpMock.expectOne({ method: 'GET', url: `${url}/download` });
+    expect(download.request.responseType).toBe('blob');
+    expect(download.request.headers.get('Authorization')).toBe('Bearer updated');
+    download.flush(new Blob());
+
+    const prepared = firstValueFrom(service.prepareResultsCsvDownload(5, 'export-1'));
+    const prepare = httpMock.expectOne({ method: 'GET', url: `${url}/download/prepare` });
+    expect(prepare.request.headers.has('Authorization')).toBe(false);
+    prepare.flush({});
+    await expect(prepared).resolves.toBe(`${url}/download/file`);
+
+    service.deleteExportJob(5, 'export-1').subscribe();
+    const deletion = httpMock.expectOne({ method: 'DELETE', url });
+    expect(deletion.request.headers.get('Authorization')).toBe('Bearer updated');
+    deletion.flush({ success: true, message: 'deleted' });
+  });
+
   it('gets one filtered page of my jobs across workspaces with the full selection totals', async () => {
     const summary = {
       codedUnits: 7, totalUnits: 10, incompleteJobs: 4, completedJobs: 8

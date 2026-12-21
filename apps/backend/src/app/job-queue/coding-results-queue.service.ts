@@ -1,8 +1,10 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException, Injectable, Logger, NotFoundException
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, JobsOptions, Queue } from 'bullmq';
 import { DataSource, EntityManager } from 'typeorm';
-import { cancelPendingCodingJob } from './cancel-pending-coding-job';
+import { removePendingJob } from './remove-pending-job';
 import {
   startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
@@ -135,7 +137,9 @@ export class CodingResultsQueueService {
   }
 
   async cancelTestPersonCodingJob(jobId: string, workspaceId: number): Promise<void> {
-    await cancelPendingCodingJob(this.testPersonCodingQueue, jobId, workspaceId);
+    const result = await removePendingJob(this.testPersonCodingQueue, jobId, workspaceId);
+    if (result === 'missing') throw new NotFoundException(`Job with ID ${jobId} not found`);
+    if (result === 'conflict') throw new ConflictException(`Job with ID ${jobId} is no longer waiting and cannot be cancelled`);
   }
 
   async deleteTestPersonCodingJob(jobId: string, workspaceId: number): Promise<boolean> {

@@ -447,18 +447,8 @@ describe('WorkspaceTestResultsExportController', () => {
   });
 
   it('cancels active test-results export jobs through the data export queue', async () => {
-    const job = {
-      id: 'job-1',
-      data: {
-        workspaceId: 7,
-        exportType: 'test-results'
-      },
-      getState: jest.fn().mockResolvedValue('active')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(true),
-      cancelExportJob: jest.fn().mockResolvedValue(true)
+      cancelExportJob: jest.fn().mockResolvedValue('requested')
     } as unknown as JobQueueService;
     const exportArtifacts = {
       getArtifact: jest.fn(),
@@ -477,25 +467,14 @@ describe('WorkspaceTestResultsExportController', () => {
       success: true,
       message: 'Export job cancellation requested'
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7, 'test-data');
     expect(exportArtifacts.getArtifact).not.toHaveBeenCalled();
     expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
   });
 
   it('does not report successful cancellation when queue cancellation was not accepted', async () => {
-    const job = {
-      id: 'job-1',
-      data: {
-        workspaceId: 7,
-        exportType: 'test-results'
-      },
-      getState: jest.fn().mockResolvedValue('active')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(false),
-      cancelExportJob: jest.fn().mockResolvedValue(false)
+      cancelExportJob: jest.fn().mockResolvedValue('rejected')
     } as unknown as JobQueueService;
     const exportArtifacts = {
       getArtifact: jest.fn(),
@@ -511,26 +490,13 @@ describe('WorkspaceTestResultsExportController', () => {
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).rejects.toMatchObject({ status: 500 });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7, 'test-data');
     expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
   });
 
   it('does not clean up finished exports when a job completes during cancellation', async () => {
-    const job = {
-      id: 'job-1',
-      data: {
-        workspaceId: 7,
-        exportType: 'test-results'
-      },
-      getState: jest.fn()
-        .mockResolvedValueOnce('active')
-        .mockResolvedValueOnce('completed')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(true),
-      cancelExportJob: jest.fn().mockResolvedValue(true)
+      cancelExportJob: jest.fn().mockResolvedValue('requested')
     } as unknown as JobQueueService;
     const exportArtifacts = {
       getArtifact: jest.fn(),
@@ -549,8 +515,7 @@ describe('WorkspaceTestResultsExportController', () => {
       success: true,
       message: 'Export job cancellation requested'
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7, 'test-data');
     expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
   });
 

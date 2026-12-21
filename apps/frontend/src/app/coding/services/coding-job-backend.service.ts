@@ -10,7 +10,7 @@ import { jwtDecode } from 'jwt-decode';
 import { AuthSessionState } from '../../core/services/auth-session-state.service';
 import { CodingJobListOptions, codingJobListParams } from './coding-job-list-params';
 import { CodingJobApi, mapCodingJob } from './coding-job-response';
-import { prepareBrowserDownload } from '../../shared/utils/browser-download';
+import { CodingExportJobApi } from './coding-export-job-api';
 import { SERVER_URL } from '../../injection-tokens';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
 import type {
@@ -312,6 +312,7 @@ export class CodingJobBackendService {
   private readonly serverUrl = inject(SERVER_URL);
   private readonly session = inject(AuthSessionState);
   private http = inject(HttpClient);
+  private readonly exportJobs = new CodingExportJobApi(this.http, this.serverUrl, () => this.authHeader);
   private validationTaskStateService = inject(ValidationTaskStateService);
 
   private getAuthHeader(authToken?: string) {
@@ -1119,23 +1120,16 @@ export class CodingJobBackendService {
     });
   }
 
-  private exportJobUrl(workspaceId: number, jobId: string): string {
-    return `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`;
-  }
-
   getExportJobStatus(workspaceId: number, jobId: string): Observable<ExportJobStatusResponseDto> {
-    return this.http.get<ExportJobStatusResponseDto>(this.exportJobUrl(workspaceId, jobId), { headers: this.authHeader });
+    return this.exportJobs.status(workspaceId, jobId);
   }
 
   downloadExportFile(workspaceId: number, jobId: string): Observable<Blob> {
-    return this.http.get(`${this.exportJobUrl(workspaceId, jobId)}/download`, {
-      responseType: 'blob',
-      headers: this.authHeader
-    });
+    return this.exportJobs.download(workspaceId, jobId);
   }
 
   prepareResultsCsvDownload(workspaceId: number, jobId: string): Observable<string> {
-    return prepareBrowserDownload(this.http, `${this.exportJobUrl(workspaceId, jobId)}/download`);
+    return this.exportJobs.prepareDownload(workspaceId, jobId);
   }
 
   listArchivedItemMatrixDiagnostics(workspaceId: number): Observable<ItemMatrixDiagnosticsArchiveEntryDto[]> {
@@ -1192,21 +1186,13 @@ export class CodingJobBackendService {
     workspaceId: number,
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
-    return this.http.delete<{ success: boolean; message: string }>(this.exportJobUrl(workspaceId, jobId), {
-      headers: this.authHeader
-    });
+    return this.exportJobs.delete(workspaceId, jobId);
   }
 
   cancelExportJob(
     workspaceId: number,
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
-    return this.http.post<{ success: boolean; message: string }>(
-      `${this.exportJobUrl(workspaceId, jobId)}/cancel`,
-      {},
-      {
-        headers: this.authHeader
-      }
-    );
+    return this.exportJobs.cancel(workspaceId, jobId);
   }
 }

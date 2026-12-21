@@ -96,6 +96,7 @@ describe('ExportArtifactService', () => {
     const workingFilePath = path.join(workingDir, 'export_job-1.csv');
     fs.writeFileSync(workingFilePath, 'person;item\r\n1;2\r\n');
     const checkCancellation = jest.fn().mockResolvedValue(undefined);
+    const commitPublication = jest.fn().mockResolvedValue(undefined);
 
     const result = await service.publishArtifact({
       jobId: 'job-1',
@@ -105,7 +106,8 @@ describe('ExportArtifactService', () => {
       workspaceId: 7,
       userId: 3,
       exportType: 'detailed',
-      checkCancellation
+      checkCancellation,
+      commitPublication
     });
 
     expect(result).toEqual(expect.objectContaining({
@@ -118,7 +120,8 @@ describe('ExportArtifactService', () => {
       exportType: 'detailed'
     }));
     expect(fs.existsSync(workingFilePath)).toBe(false);
-    expect(checkCancellation).toHaveBeenCalledTimes(3);
+    expect(checkCancellation).toHaveBeenCalledTimes(2);
+    expect(commitPublication).toHaveBeenCalledTimes(1);
     expect(cacheService.set).toHaveBeenCalledWith(
       ExportArtifactService.getExportResultCacheKey('job-1'),
       result,
@@ -135,6 +138,7 @@ describe('ExportArtifactService', () => {
     const publishedFilePath = path.join(tempDir, 'export_job-1.csv');
     fs.writeFileSync(workingFilePath, 'data');
     cacheService.set.mockResolvedValueOnce(false);
+    const commitPublication = jest.fn();
 
     await expect(service.publishArtifact({
       jobId: 'job-1',
@@ -144,9 +148,11 @@ describe('ExportArtifactService', () => {
       workspaceId: 7,
       userId: 3,
       exportType: 'detailed',
-      checkCancellation: jest.fn().mockResolvedValue(undefined)
+      checkCancellation: jest.fn().mockResolvedValue(undefined),
+      commitPublication
     })).rejects.toThrow('Export artifact could not be published');
 
+    expect(commitPublication).not.toHaveBeenCalled();
     expect(fs.existsSync(publishedFilePath)).toBe(false);
     expect(cacheService.delete).toHaveBeenCalledWith(
       ExportArtifactService.getExportResultCacheKey('job-1')

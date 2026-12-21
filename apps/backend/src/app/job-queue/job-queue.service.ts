@@ -20,7 +20,7 @@ import {
   CodingResultsQueueService, TestPersonCodingJobData, ExternalCodingImportJobData, RedisConnectionStatus
 } from './coding-results-queue.service';
 import { CodingResetQueueService } from './coding-reset-queue.service';
-import { DataExportQueueService } from './data-export-queue.service';
+import { DataExportQueueService, type ExportCancellationResult } from './data-export-queue.service';
 import type { VariableAnalysisJobData } from './variable-analysis-queue';
 import { ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 import {
@@ -255,12 +255,14 @@ export class JobQueueService {
     this.dataExports.clearExportJobCancellationSignal(jobId);
   }
 
-  cancelExportJob(jobId: string, workspaceId: number): Promise<boolean> {
-    return this.dataExports.cancelExportJob(jobId, workspaceId);
+  commitExportPublication(job: Job<ExportJobData>): Promise<void> {
+    return this.dataExports.commitExportPublication(job);
   }
 
-  markExportJobCancelled(jobId: string, workspaceId: number): Promise<boolean> {
-    return this.dataExports.markExportJobCancelled(jobId, workspaceId);
+  cancelExportJob(
+    jobId: string, workspaceId: number, scope: 'coding' | 'test-data' = 'coding'
+  ): Promise<ExportCancellationResult> {
+    return this.dataExports.cancelExportJob(jobId, workspaceId, scope);
   }
 
   isExportJobCancelled(jobId: string): Promise<boolean> {

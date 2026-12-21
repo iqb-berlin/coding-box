@@ -475,6 +475,51 @@ describe('File validation without Zone', () => {
     }
   });
 
+  it('replaces the scheduled validation with a manual retry', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+    try {
+      const { confirmation, creation } = await openMissingTestTakers();
+      confirmation.next(true);
+      creation.next(true);
+      await fixture.whenStable();
+      validation.getValidationResults.mockReturnValue(of({ testTakersFound: true, validationResults: [] }));
+      start();
+      await fixture.whenStable();
+      expect(validation.createValidationTask).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(validation.createValidationTask).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('filters empty test takers before choosing the result dialog when found=%s', async found => {
+    dialog.open.mockReturnValue({ afterClosed: () => of(false) } as ReturnType<MatDialog['open']>);
+    validation.createValidationTask.mockReturnValue(of({ id: 1, status: 'completed', progress: 100 }));
+    validation.getValidationResults.mockReturnValue(of({
+      testTakersFound: found, validationResults: [{ testTaker: '' }]
+    }));
+    start();
+    await fixture.whenStable();
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    const config = dialog.open.mock.calls[0][1];
+    if (found) expect(config?.data).toMatchObject({ workspaceId: 1, validationResults: [] });
+    else expect(config?.data).toMatchObject({ showCancel: true });
+  });
+
+  it('discards a Testcenter import result after switching workspaces', async () => {
+    const closed = new Subject<unknown>();
+    dialog.open.mockReturnValue({ afterClosed: () => closed } as ReturnType<MatDialog['open']>);
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button'))
+      .find(element => (element as HTMLElement).textContent?.includes('Testcenter Import')) as HTMLButtonElement;
+    button.click();
+    expect(closed.observed).toBe(true);
+    TestBed.inject(AppService).selectedWorkspaceId = 2;
+    expect(closed.observed).toBe(false);
+    closed.next({ didImport: true, importType: 'testFiles', result: { testFiles: 1 } });
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps creation optional when the missing-testtaker dialog is declined', async () => {
     const { confirmation } = await openMissingTestTakers();
     confirmation.next(false);

@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Query, Res, Req, UseGuards, Post, Param, Delete, Logger, BadRequestException, ForbiddenException, NotFoundException,
+  ForbiddenException, Controller, Get, Query, Res, Req, UseGuards, Post, Param, Delete, Logger, BadRequestException, NotFoundException,
   ParseBoolPipe, DefaultValuePipe, ParseEnumPipe
 } from '@nestjs/common';
 import {
@@ -7,18 +7,15 @@ import {
 } from '@nestjs/swagger';
 import { Response, Request } from 'express';
 import * as fs from 'fs';
-import { Readable } from 'stream';
-import { isCancelledExport } from '../../job-queue/exceptions/export-job-cancelled.exception';
-import { requireJobId } from '../../job-queue/job-queue.util';
+import {
+  defaultExportVersion, exportQueries, exportResponses, exportVersionQuery
+} from './coding-export.openapi';
+import { CodingExportJobsService, type CodingExportListEntry } from './coding-export-jobs.service';
+import { exportContentType, pipeExportStream, sendExcelExport } from './coding-export-download';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
 import { rethrowDownloadError } from '../../http/download-error';
-import {
-  JobQueueService,
-  ExportJobProgress,
-  ExportJobResult
-} from '../../job-queue/job-queue.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
@@ -33,35 +30,14 @@ import {
 import type { AggregatedExportOptions } from '../../database/services/coding/coding-export.types';
 import { PsychometricDomainCandidatesDto } from '../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
-  BackgroundExportRequest,
   EXPORT_VERSIONS,
   type ExportVersion,
-  ExportJobErrorMetadataDto,
-  ExportJobProgressPhaseDto,
-  ExportJobResultDto,
-  ExportJobStateDto,
-  ExportJobStatusResponseDto,
-  ExportRequestValidationError,
-  ItemDatasetOptionsDto,
+  ExportJobStatusResponseDto, ItemDatasetOptionsDto,
   ItemMatrixDiagnosticsArchiveEntryDto,
-  ItemMatrixExportDiagnosticsDto,
-  ITEM_MATRIX_UNRESOLVED_CELLS_ERROR_CODE,
-  parseExportRequest
+  ItemMatrixExportDiagnosticsDto
 } from '../../../../../../api-dto/coding/export-request.dto';
-import {
-  parseItemMatrixExportIncompleteError
-} from '../../database/services/coding/item-matrix-export-incomplete.error';
 
 type RequestUser = { id?: number | string; userId?: number | string };
-
-const defaultExportVersion: ExportVersion = 'v2';
-const exportVersionQuery = {
-  name: 'version',
-  required: false,
-  description: 'Coding version to export',
-  enum: [...EXPORT_VERSIONS],
-  default: defaultExportVersion
-};
 
 type ByVariableExportEstimateResponse = {
   exportType: 'by-variable' | 'by-variable-compact';
@@ -77,11 +53,11 @@ export class WorkspaceCodingExportController {
   private readonly logger = new Logger(WorkspaceCodingExportController.name);
 
   constructor(
-    private codingListExportService: CodingListExportService,
-    private codingExportService: CodingExportService,
-    private codingExportOrchestratorService: CodingExportOrchestratorService,
-    private jobQueueService: JobQueueService,
-    private codingPsychometricExportService: CodingPsychometricExportService,
+    private readonly codingListExportService: CodingListExportService,
+    private readonly codingExportService: CodingExportService,
+    private readonly codingExportOrchestratorService: CodingExportOrchestratorService,
+    private readonly jobs: CodingExportJobsService,
+    private readonly codingPsychometricExportService: CodingPsychometricExportService,
     private readonly exportArtifactService: ExportArtifactService
   ) {}
 
@@ -100,31 +76,6 @@ export class WorkspaceCodingExportController {
     return profileId;
   }
 
-  private mapExportJobState(
-    state: string,
-    job: { data?: { isCancelled?: boolean }; failedReason?: string }
-  ): ExportJobStateDto {
-    if (isCancelledExport(state, job)) return 'cancelled';
-
-    switch (state) {
-      case 'completed':
-        return 'completed';
-      case 'failed':
-        return 'failed';
-      case 'active':
-        return 'processing';
-      case 'waiting':
-      case 'delayed':
-      case 'stuck':
-        return 'pending';
-      case 'paused':
-        return 'paused';
-      default:
-        this.logger.warn(`Unknown export job state "${state}"; using pending`);
-        return 'pending';
-    }
-  }
-
   private getRequestUserId(req: Request): number {
     const user = (req as Request & { user?: RequestUser }).user;
     const userId = Number(user?.id ?? user?.userId);
@@ -136,134 +87,12 @@ export class WorkspaceCodingExportController {
     return userId;
   }
 
-  private async getPublicExportErrorDetails(
-    jobId: string,
-    error?: string
-  ): Promise<ExportJobErrorMetadataDto> {
-    const itemMatrixError = parseItemMatrixExportIncompleteError(error);
-    if (itemMatrixError) {
-      return {
-        errorCode: ITEM_MATRIX_UNRESOLVED_CELLS_ERROR_CODE,
-        errorDetails: await this.exportArtifactService.getErrorDetails(
-          jobId,
-          itemMatrixError.total
-        )
-      };
-    }
-    const worksheetLimitMatch = error?.match(
-      /enthaelt\s+(\d+)\s+Unit-Variable-Kombinationen[\s\S]*Limit von\s+(\d+)\s+Tabellenblaettern/i
-    );
-    if (!worksheetLimitMatch) {
-      return {};
-    }
-
-    return {
-      errorCode: 'EXPORT_TOO_MANY_WORKSHEETS',
-      errorDetails: {
-        actual: Number(worksheetLimitMatch[1]),
-        max: Number(worksheetLimitMatch[2])
-      }
-    };
-  }
-
-  private toPublicExportProgress(progress: unknown): {
-    progress: number;
-    progressPhase?: ExportJobProgressPhaseDto;
-    processedRows?: number;
-    totalRows?: number;
-    progressMessage?: string;
-  } {
-    if (typeof progress === 'number') {
-      return {
-        progress: Math.max(0, Math.min(100, Math.round(progress)))
-      };
-    }
-
-    if (!progress || typeof progress !== 'object') {
-      return { progress: 0 };
-    }
-
-    const progressObject = progress as Partial<ExportJobProgress>;
-    const percentage = Number(progressObject.percentage);
-    const processedRows = Number(progressObject.processedRows);
-    const totalRows = Number(progressObject.totalRows);
-
-    return {
-      progress: Number.isFinite(percentage) ?
-        Math.max(0, Math.min(100, Math.round(percentage))) :
-        0,
-      ...(progressObject.phase ? { progressPhase: progressObject.phase } : {}),
-      ...(Number.isFinite(processedRows) ? { processedRows } : {}),
-      ...(Number.isFinite(totalRows) ? { totalRows } : {}),
-      ...(progressObject.message ?
-        { progressMessage: progressObject.message } :
-        {})
-    };
-  }
-
-  private pipeExportStream(
-    stream: Readable,
-    res: Response,
-    context: string
-  ): Promise<void> {
-    return new Promise(resolve => {
-      let settled = false;
-
-      const settle = () => {
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
-      };
-
-      stream.once('error', (error: Error) => {
-        this.logger.error(`${context}: ${error.message}`, error.stack);
-
-        if (!res.destroyed && !res.writableEnded) {
-          if (!res.headersSent) {
-            res.removeHeader('Content-Length');
-            res.removeHeader('Content-Disposition');
-            res.status(500).json({ error: 'Export failed' });
-          } else {
-            res.end();
-          }
-        }
-
-        settle();
-      });
-
-      res.once('finish', settle);
-      res.once('close', () => {
-        if (!settled && !res.writableEnded) {
-          stream.destroy();
-        }
-        settle();
-      });
-      stream.pipe(res);
-    });
-  }
-
   @Get(':workspace_id/coding/coding-list')
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'trainingRequired',
-    required: false,
-    description: 'Filter variables by coder training requirement',
-    type: Boolean
-  })
-  @ApiOkResponse({
-    description: 'Coding list exported as CSV',
-    content: {
-      'text/csv': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.trainingRequired)
+  @ApiOkResponse(exportResponses.getCodingListAsCsv)
   async getCodingListAsCsv(
     @WorkspaceId() workspace_id: number,
     @Query('authToken') authToken: string,
@@ -271,13 +100,12 @@ export class WorkspaceCodingExportController {
     @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
     @Res() res: Response
   ): Promise<void> {
-    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsCsv(
       workspace_id,
       authToken,
       serverUrl,
       res,
-      trainingRequiredParam
+      trainingRequired
     );
   }
 
@@ -285,35 +113,10 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'authToken',
-    required: true,
-    description: 'Authentication token for generating replay URLs',
-    type: String
-  })
-  @ApiQuery({
-    name: 'serverUrl',
-    required: false,
-    description: 'Server URL to use for generating links',
-    type: String
-  })
-  @ApiQuery({
-    name: 'trainingRequired',
-    required: false,
-    description: 'Filter variables by coder training requirement',
-    type: Boolean
-  })
-  @ApiOkResponse({
-    description: 'Coding list exported as Excel',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.requiredAuthToken)
+  @ApiQuery(exportQueries.serverUrl)
+  @ApiQuery(exportQueries.trainingRequired)
+  @ApiOkResponse(exportResponses.getCodingListAsExcel)
   async getCodingListAsExcel(
     @WorkspaceId() workspace_id: number,
     @Query('authToken') authToken: string,
@@ -321,13 +124,12 @@ export class WorkspaceCodingExportController {
     @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
     @Res() res: Response
   ): Promise<void> {
-    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsExcel(
       workspace_id,
       authToken,
       serverUrl,
       res,
-      trainingRequiredParam
+      trainingRequired
     );
   }
 
@@ -335,49 +137,10 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'authToken',
-    required: true,
-    description: 'Authentication token for generating replay URLs',
-    type: String
-  })
-  @ApiQuery({
-    name: 'serverUrl',
-    required: false,
-    description: 'Server URL to use for generating links',
-    type: String
-  })
-  @ApiQuery({
-    name: 'trainingRequired',
-    required: false,
-    description: 'Filter variables by coder training requirement',
-    type: Boolean
-  })
-  @ApiOkResponse({
-    description: 'Coding list exported as JSON',
-    content: {
-      'application/json': {
-        schema: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              unit_key: { type: 'string' },
-              unit_alias: { type: 'string' },
-              person_login: { type: 'string' },
-              person_code: { type: 'string' },
-              person_group: { type: 'string' },
-              booklet_name: { type: 'string' },
-              variable_id: { type: 'string' },
-              variable_page: { type: 'string' },
-              variable_anchor: { type: 'string' },
-              url: { type: 'string' }
-            }
-          }
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.requiredAuthToken)
+  @ApiQuery(exportQueries.serverUrl)
+  @ApiQuery(exportQueries.trainingRequired)
+  @ApiOkResponse(exportResponses.getCodingListAsJson)
   async getCodingListAsJson(
     @WorkspaceId() workspace_id: number,
     @Query('authToken') authToken: string,
@@ -385,13 +148,12 @@ export class WorkspaceCodingExportController {
     @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
     @Res() res: Response
   ): Promise<void> {
-    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsJson(
       workspace_id,
       authToken,
       serverUrl,
       res,
-      trainingRequiredParam
+      trainingRequired
     );
   }
 
@@ -401,54 +163,13 @@ export class WorkspaceCodingExportController {
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiQuery(exportVersionQuery)
   @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
-  @ApiQuery({
-    name: 'authToken',
-    required: true,
-    description: 'Authentication token for generating replay URLs',
-    type: String
-  })
-  @ApiQuery({
-    name: 'serverUrl',
-    required: false,
-    description: 'Server URL to use for generating links',
-    type: String
-  })
-  @ApiQuery({
-    name: 'includeReplayUrls',
-    required: false,
-    description: 'Include replay URLs in the export',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'includeResponseValues',
-    required: false,
-    description: 'Include response values in the export',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'includeGeoGebraResponseValues',
-    required: false,
-    description:
-      'Include GeoGebra response values as raw strings instead of placeholders',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'missingsProfileId',
-    required: true,
-    description: 'Missing profile used to resolve versioned missing values.',
-    type: Number
-  })
-  @ApiOkResponse({
-    description: 'Coding results for specified version exported as CSV',
-    content: {
-      'text/csv': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.requiredAuthToken)
+  @ApiQuery(exportQueries.serverUrl)
+  @ApiQuery(exportQueries.includeReplayUrls)
+  @ApiQuery(exportQueries.includeResponseValues)
+  @ApiQuery(exportQueries.includeGeoGebraResponseValues)
+  @ApiQuery(exportQueries.missingsProfileId)
+  @ApiOkResponse(exportResponses.getCodingResultsByVersion)
   async getCodingResultsByVersion(
     @WorkspaceId() workspace_id: number,
     @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
@@ -487,7 +208,7 @@ export class WorkspaceCodingExportController {
 
       // Excel compatibility: UTF-8 BOM
       res.write('\uFEFF');
-      await this.pipeExportStream(
+      await pipeExportStream(
         csvStream,
         res,
         `Error streaming coding results export for workspace ${workspace_id}, version ${version}`
@@ -516,68 +237,14 @@ export class WorkspaceCodingExportController {
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiQuery(exportVersionQuery)
   @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
-  @ApiQuery({
-    name: 'authToken',
-    required: true,
-    description: 'Authentication token for generating replay URLs',
-    type: String
-  })
-  @ApiQuery({
-    name: 'serverUrl',
-    required: false,
-    description: 'Server URL to use for generating links',
-    type: String
-  })
-  @ApiQuery({
-    name: 'includeReplayUrls',
-    required: false,
-    description: 'Include replay URLs in the export',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'includeResponseValues',
-    required: false,
-    description: 'Include response values in the export',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'includeGeoGebraResponseValues',
-    required: false,
-    description:
-      'Include GeoGebra response values as raw strings instead of placeholders',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'includeGeoGebraFiles',
-    required: false,
-    description:
-      'Return a ZIP package with GeoGebra responses as .ggb files and Excel hyperlinks',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'missingsProfileId',
-    required: true,
-    description: 'Missing profile used to resolve versioned missing values.',
-    type: Number
-  })
-  @ApiOkResponse({
-    description:
-      'Coding results for specified version exported as Excel or as ZIP when GeoGebra files are included',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      },
-      'application/zip': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.requiredAuthToken)
+  @ApiQuery(exportQueries.serverUrl)
+  @ApiQuery(exportQueries.includeReplayUrls)
+  @ApiQuery(exportQueries.includeResponseValues)
+  @ApiQuery(exportQueries.includeGeoGebraResponseValues)
+  @ApiQuery(exportQueries.includeGeoGebraFiles)
+  @ApiQuery(exportQueries.missingsProfileId)
+  @ApiOkResponse(exportResponses.getCodingResultsByVersionAsExcel)
   async getCodingResultsByVersionAsExcel(
     @WorkspaceId() workspace_id: number,
     @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
@@ -634,74 +301,16 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'outputCommentsInsteadOfCodes',
-    required: false,
-    type: Boolean,
-    description: 'Output comments in code columns instead of code values'
-  })
-  @ApiQuery({
-    name: 'includeReplayUrl',
-    required: false,
-    type: Boolean,
-    description: 'Include replay URL column with hyperlinks to play back tasks'
-  })
-  @ApiQuery({
-    name: 'authToken',
-    required: false,
-    type: String,
-    description: 'Authentication token for generating replay URLs'
-  })
-  @ApiQuery({
-    name: 'anonymizeCoders',
-    required: false,
-    type: Boolean,
-    description:
-      'Anonymize coder names (rename to K1, K2, etc. in random order)'
-  })
-  @ApiQuery({
-    name: 'usePseudoCoders',
-    required: false,
-    type: Boolean,
-    description: 'Use pseudo coder names for double-coding (always K1 and K2)'
-  })
-  @ApiQuery({
-    name: 'doubleCodingMethod',
-    required: false,
-    enum: ['new-row-per-variable', 'new-column-per-coder', 'most-frequent'],
-    description: 'Method for handling double coding'
-  })
-  @ApiQuery({
-    name: 'includeComments',
-    required: false,
-    type: Boolean,
-    description: 'Include comments column with all coders comments'
-  })
-  @ApiQuery({
-    name: 'includeModalValue',
-    required: false,
-    type: Boolean,
-    description:
-      'Include modal value, deviation count, modal tie and modal candidate columns'
-  })
-  @ApiQuery({
-    name: 'excludeAutoCoded',
-    required: false,
-    type: Boolean,
-    description:
-      'Exclude automatically coded variables, limiting export to manually coded (CODING_INCOMPLETE) variables only. Default: false'
-  })
-  @ApiOkResponse({
-    description: 'Aggregated coding results exported as Excel',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.outputCommentsInsteadOfCodes)
+  @ApiQuery(exportQueries.includeReplayUrl)
+  @ApiQuery(exportQueries.authToken)
+  @ApiQuery(exportQueries.anonymizeCoders)
+  @ApiQuery(exportQueries.usePseudoCoders)
+  @ApiQuery(exportQueries.doubleCodingMethod)
+  @ApiQuery(exportQueries.includeComments)
+  @ApiQuery(exportQueries.includeModalValue)
+  @ApiQuery(exportQueries.excludeAutoCoded)
+  @ApiOkResponse(exportResponses.exportCodingResultsAggregated)
   async exportCodingResultsAggregated(
     @WorkspaceId() workspace_id: number,
     @Res() res: Response,
@@ -732,17 +341,7 @@ export class WorkspaceCodingExportController {
         excludeAutoCoded
       });
 
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename=coding-results-aggregated-${new Date()
-          .toISOString()
-          .slice(0, 10)}.xlsx`
-      );
-      res.send(buffer);
+      sendExcelExport(res, buffer, 'coding-results-aggregated');
     } catch (error) {
       rethrowDownloadError(error, res);
     }
@@ -752,55 +351,13 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'outputCommentsInsteadOfCodes',
-    required: false,
-    type: Boolean,
-    description: 'Output comments in code columns instead of code values'
-  })
-  @ApiQuery({
-    name: 'includeReplayUrl',
-    required: false,
-    type: Boolean,
-    description: 'Include replay URL column with hyperlinks to play back tasks'
-  })
-  @ApiQuery({
-    name: 'authToken',
-    required: false,
-    type: String,
-    description: 'Authentication token for generating replay URLs'
-  })
-  @ApiQuery({
-    name: 'anonymizeCoders',
-    required: false,
-    type: Boolean,
-    description:
-      'Anonymize coder names (rename to K1, K2, etc. in random order)'
-  })
-  @ApiQuery({
-    name: 'usePseudoCoders',
-    required: false,
-    type: Boolean,
-    description: 'Use pseudo coder names for double-coding (always K1 and K2)'
-  })
-  @ApiQuery({
-    name: 'excludeAutoCoded',
-    required: false,
-    type: Boolean,
-    description:
-      'Exclude automatically coded variables, limiting export to manually coded (CODING_INCOMPLETE) variables only. Default: false'
-  })
-  @ApiOkResponse({
-    description: 'Coding results by coder exported as Excel',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.outputCommentsInsteadOfCodes)
+  @ApiQuery(exportQueries.includeReplayUrl)
+  @ApiQuery(exportQueries.authToken)
+  @ApiQuery(exportQueries.anonymizeCoders)
+  @ApiQuery(exportQueries.usePseudoCoders)
+  @ApiQuery(exportQueries.excludeAutoCoded)
+  @ApiOkResponse(exportResponses.exportCodingResultsByCoder)
   async exportCodingResultsByCoder(
     @WorkspaceId() workspace_id: number,
     @Res() res: Response,
@@ -825,17 +382,7 @@ export class WorkspaceCodingExportController {
         excludeAutoCoded: excludeAutoCoded === true
       });
 
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename=coding-results-by-coder-${new Date()
-          .toISOString()
-          .slice(0, 10)}.xlsx`
-      );
-      res.send(buffer);
+      sendExcelExport(res, buffer, 'coding-results-by-coder');
     } catch (error) {
       rethrowDownloadError(error, res);
     }
@@ -845,74 +392,16 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'includeModalValue',
-    required: false,
-    type: Boolean,
-    description:
-      'Include modal value, deviation count, modal tie and modal candidate columns'
-  })
-  @ApiQuery({
-    name: 'includeDoubleCoded',
-    required: false,
-    type: Boolean,
-    description: 'Include double coding indicator column (0 or 1)'
-  })
-  @ApiQuery({
-    name: 'includeComments',
-    required: false,
-    type: Boolean,
-    description: 'Include comments column with all coders comments'
-  })
-  @ApiQuery({
-    name: 'outputCommentsInsteadOfCodes',
-    required: false,
-    type: Boolean,
-    description: 'Output comments in code columns instead of code values'
-  })
-  @ApiQuery({
-    name: 'includeReplayUrl',
-    required: false,
-    type: Boolean,
-    description: 'Include replay URL column with hyperlinks to play back tasks'
-  })
-  @ApiQuery({
-    name: 'authToken',
-    required: false,
-    type: String,
-    description: 'Authentication token for generating replay URLs'
-  })
-  @ApiQuery({
-    name: 'anonymizeCoders',
-    required: false,
-    type: Boolean,
-    description:
-      'Anonymize coder names (rename to K1, K2, etc. in random order)'
-  })
-  @ApiQuery({
-    name: 'usePseudoCoders',
-    required: false,
-    type: Boolean,
-    description: 'Use pseudo coder names for double-coding (always K1 and K2)'
-  })
-  @ApiQuery({
-    name: 'excludeAutoCoded',
-    required: false,
-    type: Boolean,
-    description:
-      'Exclude automatically coded variables, limiting export to manually coded (CODING_INCOMPLETE) variables only. Default: false'
-  })
-  @ApiOkResponse({
-    description: 'Coding results by variable exported as Excel',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.includeModalValue)
+  @ApiQuery(exportQueries.includeDoubleCoded)
+  @ApiQuery(exportQueries.includeComments)
+  @ApiQuery(exportQueries.outputCommentsInsteadOfCodes)
+  @ApiQuery(exportQueries.includeReplayUrl)
+  @ApiQuery(exportQueries.authToken)
+  @ApiQuery(exportQueries.anonymizeCoders)
+  @ApiQuery(exportQueries.usePseudoCoders)
+  @ApiQuery(exportQueries.excludeAutoCoded)
+  @ApiOkResponse(exportResponses.exportCodingResultsByVariable)
   async exportCodingResultsByVariable(
     @WorkspaceId() workspace_id: number,
     @Res() res: Response,
@@ -943,17 +432,7 @@ export class WorkspaceCodingExportController {
         excludeAutoCoded: excludeAutoCoded === true
       });
 
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename=coding-results-by-variable-${new Date()
-          .toISOString()
-          .slice(0, 10)}.xlsx`
-      );
-      res.send(buffer);
+      sendExcelExport(res, buffer, 'coding-results-by-variable');
     } catch (error) {
       rethrowDownloadError(error, res);
     }
@@ -963,55 +442,13 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'outputCommentsInsteadOfCodes',
-    required: false,
-    type: Boolean,
-    description: 'Output comments in code column instead of code values'
-  })
-  @ApiQuery({
-    name: 'includeReplayUrl',
-    required: false,
-    type: Boolean,
-    description: 'Include replay URL column with hyperlinks to play back tasks'
-  })
-  @ApiQuery({
-    name: 'authToken',
-    required: false,
-    type: String,
-    description: 'Authentication token for generating replay URLs'
-  })
-  @ApiQuery({
-    name: 'anonymizeCoders',
-    required: false,
-    type: Boolean,
-    description:
-      'Anonymize coder names (rename to K1, K2, etc. in random order)'
-  })
-  @ApiQuery({
-    name: 'usePseudoCoders',
-    required: false,
-    type: Boolean,
-    description: 'Use pseudo coder names for double-coding (always K1 and K2)'
-  })
-  @ApiQuery({
-    name: 'excludeAutoCoded',
-    required: false,
-    type: Boolean,
-    description:
-      'Exclude automatically coded variables, limiting export to manually coded (CODING_INCOMPLETE) variables only. Default: false'
-  })
-  @ApiOkResponse({
-    description: 'Detailed coding results exported as CSV',
-    content: {
-      'text/csv': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.singleCodeColumn)
+  @ApiQuery(exportQueries.includeReplayUrl)
+  @ApiQuery(exportQueries.authToken)
+  @ApiQuery(exportQueries.anonymizeCoders)
+  @ApiQuery(exportQueries.usePseudoCoders)
+  @ApiQuery(exportQueries.excludeAutoCoded)
+  @ApiOkResponse(exportResponses.exportCodingResultsDetailed)
   async exportCodingResultsDetailed(
     @WorkspaceId() workspace_id: number,
     @Res() res: Response,
@@ -1025,20 +462,15 @@ export class WorkspaceCodingExportController {
                    @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === true;
-      const includeReplayUrlParam = includeReplayUrl === true;
-      const anonymizeCodersParam = anonymizeCoders === true;
-      const usePseudoCodersParam = usePseudoCoders === true;
-      const excludeAutoCodedParam = excludeAutoCoded === true;
       const buffer = await this.codingExportOrchestratorService.exportDetailed({
         workspaceId: workspace_id,
-        outputCommentsInsteadOfCodes: outputCommentsParam,
-        includeReplayUrl: includeReplayUrlParam,
-        anonymizeCoders: anonymizeCodersParam,
-        usePseudoCoders: usePseudoCodersParam,
+        outputCommentsInsteadOfCodes: outputCommentsInsteadOfCodes === true,
+        includeReplayUrl: includeReplayUrl === true,
+        anonymizeCoders: anonymizeCoders === true,
+        usePseudoCoders: usePseudoCoders === true,
         authToken: authToken || '',
         req,
-        excludeAutoCoded: excludeAutoCodedParam
+        excludeAutoCoded: excludeAutoCoded === true
       });
 
       res.setHeader('Content-Type', 'text/csv');
@@ -1058,37 +490,10 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'anonymizeCoders',
-    required: false,
-    type: Boolean,
-    description:
-      'Anonymize coder names (rename to K1, K2, etc. in random order)'
-  })
-  @ApiQuery({
-    name: 'usePseudoCoders',
-    required: false,
-    type: Boolean,
-    description: 'Use pseudo coder names for double-coding (always K1 and K2)'
-  })
-  @ApiQuery({
-    name: 'excludeAutoCoded',
-    required: false,
-    type: Boolean,
-    description:
-      'Exclude automatically coded variables, limiting export to manually coded (CODING_INCOMPLETE) variables only. Default: false'
-  })
-  @ApiOkResponse({
-    description: 'Coding times report exported as Excel',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiQuery(exportQueries.anonymizeCoders)
+  @ApiQuery(exportQueries.usePseudoCoders)
+  @ApiQuery(exportQueries.excludeAutoCoded)
+  @ApiOkResponse(exportResponses.exportCodingTimesReport)
   async exportCodingTimesReport(
     @WorkspaceId() workspace_id: number,
     @Res() res: Response,
@@ -1148,16 +553,7 @@ export class WorkspaceCodingExportController {
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
 
-  @ApiOkResponse({
-    description: 'Export job created successfully',
-    schema: {
-      type: 'object',
-      properties: {
-        jobId: { type: 'string', description: 'ID of the created export job' },
-        message: { type: 'string' }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.startExportJob)
   @ApiBadRequestResponse({
     description: 'Invalid export format for the selected export type'
   })
@@ -1166,49 +562,14 @@ export class WorkspaceCodingExportController {
     @Req() req: Request,
     @ValidatedBody('BackgroundExportRequest') body: RequestBody<'BackgroundExportRequest'>
   ): Promise<{ jobId: string; message: string }> {
-    let request: BackgroundExportRequest;
-    try {
-      request = parseExportRequest(body);
-    } catch (error) {
-      if (error instanceof ExportRequestValidationError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
-
-    try {
-      const userId = this.getRequestUserId(req);
-      const job = await this.jobQueueService.addExportJob({
-        ...request,
-        workspaceId: workspace_id,
-        userId
-      });
-
-      this.logger.log(
-        `Export job ${job.id} created for workspace ${workspace_id}, type: ${request.exportType}`
-      );
-
-      return {
-        jobId: requireJobId(job),
-        message: `Export job created successfully. Job ID: ${job.id}`
-      };
-    } catch (error) {
-      this.logger.error(
-        `Error creating export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      throw error;
-    }
+    return this.jobs.startExportJob(workspace_id, this.getRequestUserId(req), body);
   }
 
   @Get(':workspace_id/coding/export/psychometric-domain-candidates')
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiOkResponse({
-    description:
-      'Complete and incomplete VOMD fields that can be considered for psychometric domain grouping'
-  })
+  @ApiOkResponse(exportResponses.getPsychometricDomainCandidates)
   async getPsychometricDomainCandidates(
     @WorkspaceId() workspace_id: number
   ): Promise<PsychometricDomainCandidatesDto> {
@@ -1221,10 +582,7 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiOkResponse({
-    description:
-      'Selectable VOMD items and mapping issues for the item dataset export'
-  })
+  @ApiOkResponse(exportResponses.getItemDatasetOptions)
   async getItemDatasetOptions(
     @WorkspaceId() workspace_id: number
   ): Promise<ItemDatasetOptionsDto> {
@@ -1242,115 +600,12 @@ export class WorkspaceCodingExportController {
     type: 'string',
     description: 'ID of the export job'
   })
-  @ApiOkResponse({
-    description: 'Export job status retrieved successfully',
-    schema: {
-      type: 'object',
-      properties: {
-        status: {
-          type: 'string',
-          enum: [
-            'pending',
-            'processing',
-            'completed',
-            'failed',
-            'cancelled',
-            'paused'
-          ],
-          description: 'Current status of the export job'
-        },
-        progress: {
-          type: 'number',
-          description: 'Progress percentage (0-100)'
-        },
-        progressPhase: {
-          type: 'string',
-          enum: ['preparing', 'counting', 'writing', 'finalizing', 'completed'],
-          description: 'Current export progress phase'
-        },
-        processedRows: {
-          type: 'number',
-          description: 'Number of rows already written, when available'
-        },
-        totalRows: {
-          type: 'number',
-          description: 'Estimated total number of rows, when available'
-        },
-        progressMessage: {
-          type: 'string',
-          description: 'Optional human-readable progress message'
-        },
-        result: {
-          type: 'object',
-          description:
-            'Export metadata without internal storage paths (only available when status is completed)'
-        },
-        error: {
-          type: 'string',
-          description: 'Error message (only available when status is failed)'
-        }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.getExportJobStatus)
   async getExportJobStatus(
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<ExportJobStatusResponseDto> {
-    try {
-      const job = await this.jobQueueService.getExportJob(jobId);
-      if (!job) {
-        return { error: `Export job with ID ${jobId} not found` };
-      }
-      if (job.data.workspaceId !== workspace_id) {
-        return { error: 'Access denied to this export' };
-      }
-
-      const state = await job.getState();
-      const progress = this.toPublicExportProgress(job.progress);
-      const failedReason = job.failedReason;
-      const status = this.mapExportJobState(state, job);
-
-      return {
-        status,
-        ...progress,
-        ...(status === 'completed' && job.returnvalue ?
-          {
-            result: this.toPublicExportJobResult(
-              job.returnvalue as ExportJobResult
-            )
-          } :
-          {}),
-        ...(status === 'failed' && failedReason ?
-          {
-            error: failedReason,
-            ...await this.getPublicExportErrorDetails(
-              job.id?.toString() || jobId,
-              failedReason
-            )
-          } :
-          {})
-      };
-    } catch (error) {
-      this.logger.error(
-        `Error getting export job status: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      throw error;
-    }
-  }
-
-  private toPublicExportJobResult(
-    result: ExportJobResult
-  ): ExportJobResultDto {
-    return {
-      fileId: result.fileId,
-      fileName: result.fileName,
-      fileSize: result.fileSize,
-      workspaceId: result.workspaceId,
-      userId: result.userId,
-      exportType: result.exportType,
-      createdAt: result.createdAt
-    };
+    return this.jobs.getExportJobStatus(workspace_id, jobId);
   }
 
   @Get(':workspace_id/coding/export/job/:jobId/download')
@@ -1362,17 +617,7 @@ export class WorkspaceCodingExportController {
     type: 'string',
     description: 'ID of the export job'
   })
-  @ApiOkResponse({
-    description: 'Export file downloaded successfully',
-    content: {
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
-        schema: {
-          type: 'string',
-          format: 'binary'
-        }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.downloadExport)
   async downloadExport(
     @Param('jobId') jobId: string,
     @WorkspaceId() workspace_id: number,
@@ -1393,21 +638,7 @@ export class WorkspaceCodingExportController {
 
       const filePath = metadata.filePath;
 
-      const normalizedFileName = metadata.fileName.toLowerCase();
-      const isCsv =
-        normalizedFileName.endsWith('.csv') ||
-        metadata.exportType === 'detailed';
-      const isJson = normalizedFileName.endsWith('.json');
-      const isZip = normalizedFileName.endsWith('.zip');
-      let contentType =
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      if (isCsv) {
-        contentType = 'text/csv; charset=utf-8';
-      } else if (isJson) {
-        contentType = 'application/json; charset=utf-8';
-      } else if (isZip) {
-        contentType = 'application/zip';
-      }
+      const contentType = exportContentType(metadata.fileName, metadata.exportType);
       res.setHeader('Content-Type', contentType);
       res.setHeader(
         'Content-Disposition',
@@ -1416,7 +647,7 @@ export class WorkspaceCodingExportController {
       res.setHeader('Content-Length', metadata.fileSize);
 
       const fileStream = fs.createReadStream(filePath);
-      await this.pipeExportStream(
+      await pipeExportStream(
         fileStream,
         res,
         `Error streaming downloaded export ${jobId} for workspace ${workspace_id}`
@@ -1461,12 +692,7 @@ export class WorkspaceCodingExportController {
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({ name: 'archiveId', type: String })
-  @ApiOkResponse({
-    description: 'Complete cell diagnosis as CSV',
-    content: {
-      'text/csv': { schema: { type: 'string', format: 'binary' } }
-    }
-  })
+  @ApiOkResponse(exportResponses.downloadArchivedItemMatrixDiagnostics)
   async downloadArchivedItemMatrixDiagnostics(
     @WorkspaceId() workspaceId: number,
     @Param('archiveId') archiveId: string,
@@ -1476,7 +702,7 @@ export class WorkspaceCodingExportController {
     if (!filePath) throw new NotFoundException('Item matrix diagnosis not found');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="Itemdatensatz-Diagnose-${archiveId}.csv"`);
-    await this.pipeExportStream(fs.createReadStream(filePath), res, 'Error streaming item matrix diagnosis');
+    await pipeExportStream(fs.createReadStream(filePath), res, 'Error streaming item matrix diagnosis');
   }
 
   @Get(':workspace_id/coding/export/job/:jobId/item-matrix-diagnostics')
@@ -1489,18 +715,7 @@ export class WorkspaceCodingExportController {
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<ItemMatrixExportDiagnosticsDto> {
-    const job = await this.jobQueueService.getExportJob(jobId);
-    if (!job) {
-      throw new NotFoundException('Export job not found');
-    }
-    if (job.data.workspaceId !== workspace_id) {
-      throw new ForbiddenException('Access denied to this export');
-    }
-    if (job.data.exportType !== 'item-matrix' || await job.getState() !== 'failed') {
-      throw new BadRequestException(
-        'Diagnostics are available only for failed item matrix exports'
-      );
-    }
+    await this.jobs.assertFailedItemMatrix(workspace_id, jobId, 'Diagnostics are available only for failed item matrix exports');
     const diagnostics =
       await this.exportArtifactService.getDiagnostics(jobId);
     if (!diagnostics) {
@@ -1514,32 +729,19 @@ export class WorkspaceCodingExportController {
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({ name: 'jobId', type: String })
-  @ApiOkResponse({
-    description: 'Explicitly requested incomplete item matrix package',
-    content: {
-      'application/zip': {
-        schema: { type: 'string', format: 'binary' }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.downloadIncompleteItemMatrix)
   async downloadIncompleteItemMatrix(
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string,
     @Res() res: Response
   ): Promise<void> {
-    const job = await this.jobQueueService.getExportJob(jobId);
-    if (!job) {
-      res.status(404).json({ error: 'Export job not found' });
-      return;
-    }
-    if (job.data.workspaceId !== workspace_id) {
-      res.status(403).json({ error: 'Access denied to this export' });
-      return;
-    }
-    if (job.data.exportType !== 'item-matrix' || await job.getState() !== 'failed') {
-      res.status(400).json({
-        error: 'Incomplete downloads are available only for failed item matrix exports'
-      });
+    try {
+      await this.jobs.assertFailedItemMatrix(workspace_id, jobId, 'Incomplete downloads are available only for failed item matrix exports');
+    } catch (error) {
+      if (!(error instanceof NotFoundException || error instanceof ForbiddenException || error instanceof BadRequestException)) {
+        throw error;
+      }
+      res.status(error.getStatus()).json({ error: error.message });
       return;
     }
     const metadata =
@@ -1556,7 +758,7 @@ export class WorkspaceCodingExportController {
       `attachment; filename="${metadata.fileName}"`
     );
     res.setHeader('Content-Length', metadata.fileSize);
-    await this.pipeExportStream(
+    await pipeExportStream(
       fs.createReadStream(metadata.filePath),
       res,
       `Error streaming incomplete item matrix ${jobId} for workspace ${workspace_id}`
@@ -1567,82 +769,9 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiOkResponse({
-    description: 'List of export jobs for the workspace',
-    schema: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          jobId: { type: 'string' },
-          status: {
-            type: 'string',
-            enum: [
-              'pending',
-              'processing',
-              'completed',
-              'failed',
-              'cancelled',
-              'paused'
-            ]
-          },
-          progress: { type: 'number' },
-          progressPhase: {
-            type: 'string',
-            enum: [
-              'preparing',
-              'counting',
-              'writing',
-              'finalizing',
-              'completed'
-            ]
-          },
-          processedRows: { type: 'number' },
-          totalRows: { type: 'number' },
-          progressMessage: { type: 'string' },
-          exportType: { type: 'string' },
-          createdAt: { type: 'number' }
-        }
-      }
-    }
-  })
-  async getExportJobs(@WorkspaceId() workspace_id: number): Promise<
-    Array<{
-      jobId: string;
-      status: ExportJobStateDto;
-      progress: number;
-      progressPhase?: ExportJobProgressPhaseDto;
-      processedRows?: number;
-      totalRows?: number;
-      progressMessage?: string;
-      exportType: string;
-      createdAt: number;
-    }>
-  > {
-    try {
-      const jobs = await this.jobQueueService.getExportJobs(workspace_id);
-
-      return await Promise.all(
-        jobs.map(async job => {
-          const state = await job.getState();
-          const progress = this.toPublicExportProgress(job.progress);
-
-          return {
-            jobId: requireJobId(job),
-            status: this.mapExportJobState(state, job),
-            ...progress,
-            exportType: job.data.exportType,
-            createdAt: job.timestamp
-          };
-        })
-      );
-    } catch (error) {
-      this.logger.error(
-        `Error getting export jobs: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      throw error;
-    }
+  @ApiOkResponse(exportResponses.getExportJobs)
+  async getExportJobs(@WorkspaceId() workspace_id: number): Promise<CodingExportListEntry[]> {
+    return this.jobs.getExportJobs(workspace_id);
   }
 
   @Delete(':workspace_id/coding/export/job/:jobId')
@@ -1654,55 +783,12 @@ export class WorkspaceCodingExportController {
     type: 'string',
     description: 'ID of the export job to delete'
   })
-  @ApiOkResponse({
-    description: 'Export job deleted successfully',
-    schema: {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        message: { type: 'string' }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.deleteExportJob)
   async deleteExportJob(
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      const job = await this.jobQueueService.getExportJob(jobId);
-      if (!job) {
-        return {
-          success: false,
-          message: 'Export job not found'
-        };
-      }
-      if (job.data.workspaceId !== workspace_id) {
-        return {
-          success: false,
-          message: 'Access denied to this export'
-        };
-      }
-
-      await this.exportArtifactService.deleteArtifacts(jobId);
-
-      const success = await this.jobQueueService.deleteExportJob(jobId, workspace_id);
-      if (success) {
-        return {
-          success: true,
-          message: 'Export job deleted successfully'
-        };
-      }
-      return {
-        success: false,
-        message: 'Export job not found'
-      };
-    } catch (error) {
-      this.logger.error(
-        `Error deleting export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      throw error;
-    }
+    return this.jobs.deleteExportJob(workspace_id, jobId);
   }
 
   @Post(':workspace_id/coding/export/job/:jobId/cancel')
@@ -1714,109 +800,11 @@ export class WorkspaceCodingExportController {
     type: 'string',
     description: 'ID of the export job to cancel'
   })
-  @ApiOkResponse({
-    description: 'Export job cancelled successfully',
-    schema: {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        message: { type: 'string' }
-      }
-    }
-  })
+  @ApiOkResponse(exportResponses.cancelExportJob)
   async cancelExportJob(
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      // First, check the job state
-      const job = await this.jobQueueService.getExportJob(jobId);
-      if (!job) {
-        return {
-          success: false,
-          message: 'Export job not found'
-        };
-      }
-      if (job.data.workspaceId !== workspace_id) {
-        return {
-          success: false,
-          message: 'Access denied to this export'
-        };
-      }
-
-      const state = await job.getState();
-
-      // Check if job is already completed or failed
-      if (state === 'completed') {
-        return {
-          success: false,
-          message: 'Job already completed'
-        };
-      }
-
-      if (state === 'failed' && !job.data.isCancelled) {
-        return {
-          success: false,
-          message: 'Job already failed'
-        };
-      }
-
-      // Mark the job as cancelled (for active jobs to check)
-      const marked = await this.jobQueueService.markExportJobCancelled(jobId, workspace_id);
-
-      // Try to remove the job from queue
-      const removed = await this.jobQueueService.cancelExportJob(jobId, workspace_id);
-
-      const stateAfterCancellationRequest = await job.getState();
-      if (stateAfterCancellationRequest === 'completed') {
-        if (marked || job.data.isCancelled) {
-          return {
-            success: true,
-            message:
-              'Export job cancellation requested (job will stop at next checkpoint)'
-          };
-        }
-        return {
-          success: false,
-          message: 'Job already completed'
-        };
-      }
-      if (stateAfterCancellationRequest === 'failed' && !job.data.isCancelled) {
-        return {
-          success: false,
-          message: 'Job already failed'
-        };
-      }
-
-      if (!marked && !removed) {
-        return {
-          success: false,
-          message: 'Export job cancellation could not be requested'
-        };
-      }
-
-      if (removed) {
-        this.logger.log(`Export job ${jobId} cancelled and removed from queue`);
-        return {
-          success: true,
-          message: 'Export job cancelled successfully'
-        };
-      }
-      // Job was marked as cancelled but couldn't be removed (may be actively processing)
-      this.logger.log(
-        `Export job ${jobId} marked as cancelled (job is actively processing)`
-      );
-      return {
-        success: true,
-        message:
-          'Export job cancellation requested (job will stop at next checkpoint)'
-      };
-    } catch (error) {
-      this.logger.error(
-        `Error cancelling export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      throw error;
-    }
+    return this.jobs.cancelExportJob(workspace_id, jobId);
   }
 }

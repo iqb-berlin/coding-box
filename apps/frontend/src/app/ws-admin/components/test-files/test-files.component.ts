@@ -32,15 +32,13 @@ import {
   Observable,
   BehaviorSubject,
   Subject,
-  Subscription,
-  timer
+  Subscription
 } from 'rxjs';
 import {
   debounceTime,
   filter,
   map,
   finalize,
-  switchMap,
   takeUntil
 } from 'rxjs/operators';
 import {
@@ -50,8 +48,9 @@ import { MetadataResolver } from '@iqb/metadata-resolver';
 import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import { FileValidationProgressFacade, ValidationProgressStep } from './file-validation-progress.facade';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
-import { FilesValidationDialogComponent } from '../files-validation-result/files-validation.component';
+import { FileValidationWorkflowFacade } from './file-validation-workflow.facade';
 import { TestCenterImportComponent } from '../test-center-import/test-center-import.component';
 import { openWorkspaceProcessOverview } from '../process-overview/process-overview.component';
 import { ResourcePackagesDialogComponent } from '../resource-packages-dialog/resource-packages-dialog.component';
@@ -66,11 +65,9 @@ import { IsSelectedPipe } from '../../../shared/pipes/isSelected.pipe';
 import { SearchFilterComponent } from '../../../shared/search-filter/search-filter.component';
 import { FileSizePipe } from '../../../shared/pipes/filesize.pipe';
 import { FilesInListDto } from '../../../../../../../api-dto/files/files-in-list.dto';
-import { FileValidationResultDto } from '../../../../../../../api-dto/files/file-validation-result.dto';
 import { FileDownloadDto } from '../../../../../../../api-dto/files/file-download.dto';
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { ContentDialogComponent } from '../../../shared/dialogs/content-dialog/content-dialog.component';
-import { ConfirmDialogComponent } from '../../../shared/dialogs/confirm-dialog.component';
 import { downloadInBrowser } from '../../../shared/utils/browser-download';
 import {
   TestFilesUploadConflictsDialogComponent,
@@ -95,8 +92,6 @@ import {
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { ContentPoolIntegrationService } from '../../services/content-pool-integration.service';
 import { ContentPoolSettings } from '../../../shared/models/content-pool.model';
-import { ValidationService } from '../../../shared/services/validation/validation.service';
-import { ValidationTaskDto } from '../../../models/validation-task.dto';
 import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { hasInvalidRegexFilter } from '../../../shared/utils/regex-filter.util';
 import {
@@ -108,6 +103,13 @@ import {
   ContentPoolUploadDialogResult
 } from '../content-pool-upload-dialog/content-pool-upload-dialog.component';
 
+type TestCenterFileImport = boolean | {
+  didImport: boolean;
+  importType?: 'testFiles';
+  result?: Result;
+  overwriteSelectedCount?: number;
+};
+
 type TrackedUpload = { workspaceId: number };
 
 @Component({
@@ -115,7 +117,7 @@ type TrackedUpload = { workspaceId: number };
   selector: 'coding-box-test-files',
   templateUrl: './test-files.component.html',
   styleUrls: ['./test-files.component.scss'],
-  providers: [FileValidationProgressFacade, { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
+  providers: [FileValidationProgressFacade, FileValidationWorkflowFacade, { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [
     WorkspaceActionsComponent,
     TranslateModule,
@@ -163,7 +165,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   private snackBar = inject(MatSnackBar);
   private translate = inject(TranslateService);
   private contentPoolIntegrationService = inject(ContentPoolIntegrationService);
-  private validationService = inject(ValidationService);
+  private readonly validationWorkflow = inject(FileValidationWorkflowFacade);
   private readonly destroyRef = inject(DestroyRef);
   private workspaceSettingsService = inject(WorkspaceSettingsService);
 
@@ -179,7 +181,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   dataSource = new MatTableDataSource<FilesInListDto>([]);
   tableCheckboxSelection = new SelectionModel<FilesInListDto>(true, []);
   readonly isLoading = signal(false);
-  readonly isValidating = signal(false);
+  readonly isValidating = this.validationWorkflow.isValidating;
   readonly isDownloadingAllFiles = signal(false);
   readonly isLoadingContentPoolConfig = signal(false);
   readonly isDeleting = signal(false);
@@ -268,6 +270,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       this.isUploading() ||
       this.isDownloadingAllFiles() ||
       this.isValidating() ||
+      this.validationWorkflow.isCreating() ||
       this.isLoading()
   ));
 
@@ -285,7 +288,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     if (this.isUploading()) {
       return this.uiTranslate('ui-text.test-files.uploading');
     }
-    if (this.isLoading()) {
+    if (this.isLoading() || this.validationWorkflow.isCreating()) {
       return this.uiTranslate('ui-text.test-files.loading-list');
     }
     return '';
@@ -825,11 +828,11 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     }, 1000);
     this.isLoading.set(false);
     this.isUploading.set(false);
-    this.isValidating.set(false);
   }
 
   protected testCenterImport(): void {
-    const dialogRef = this.dialog.open(TestCenterImportComponent, {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    const dialogRef = this.dialog.open<TestCenterImportComponent, { importType: 'testFiles' }, TestCenterFileImport>(TestCenterImportComponent, {
       width: '1000px',
       maxWidth: '95vw',
       minHeight: 'min(800px, 85dvh)',
@@ -837,57 +840,36 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         importType: 'testFiles'
       }
     });
-    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: unknown) => {
-      const maybePayload = result as
-        | {
-          didImport?: boolean;
-          importType?: 'testFiles';
-          result?: Result;
-          overwriteSelectedCount?: number;
-        }
-        | boolean
-        | undefined;
-
-      if (
-        maybePayload &&
-        typeof maybePayload === 'object' &&
-        'didImport' in maybePayload &&
-        (maybePayload as { didImport?: boolean }).didImport &&
-        (maybePayload as { importType?: string }).importType === 'testFiles' &&
-        (maybePayload as { result?: unknown }).result
-      ) {
-        const payload = maybePayload as { result: Result };
-        const r = payload.result;
-
-        const detailed = r.testFilesUploadResult;
-        const attempted = Number(detailed?.total ?? r.testFiles ?? 0);
-        const uploadedFiles = detailed?.uploadedFiles || [];
-        const failedFiles = detailed?.failedFiles || [];
-        const remainingConflicts = detailed?.conflicts || [];
-
-        this.openUploadResultDialog({
-          workspaceId: this.appService.selectedWorkspaceId,
-          attempted,
-          uploadedCount: Number(detailed?.uploaded ?? uploadedFiles.length),
-          failedCount: Number(detailed?.failed ?? failedFiles.length),
-          remainingConflictsCount: Number(remainingConflicts.length),
-          overwriteSelectedCount: Number(
-            (maybePayload as { overwriteSelectedCount?: number })
-              .overwriteSelectedCount || 0
-          ),
-          uploadedFiles,
-          failedFiles,
-          remainingConflicts,
-          issues: detailed?.issues || r.issues
-        } as TestFilesUploadResultDialogData);
-
-        this.onUploadSuccess();
+    dialogRef.afterClosed().pipe(
+      takeUntilWorkspaceChanged(this.appService, workspaceId),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(payload => {
+      if (!payload) return;
+      if (payload === true || !payload.didImport || payload.importType !== 'testFiles' || !payload.result) {
+        this.loadTestFiles();
         return;
       }
+      this.showTestCenterResult(workspaceId, payload.result, payload.overwriteSelectedCount);
+      this.onUploadSuccess();
+    });
+  }
 
-      if (result) {
-        this.loadTestFiles();
-      }
+  private showTestCenterResult(workspaceId: number, result: Result, overwriteSelectedCount = 0): void {
+    const detailed = result.testFilesUploadResult;
+    const uploadedFiles = detailed?.uploadedFiles ?? [];
+    const failedFiles = detailed?.failedFiles ?? [];
+    const remainingConflicts = detailed?.conflicts ?? [];
+    this.openUploadResultDialog({
+      workspaceId,
+      attempted: Number(detailed?.total ?? result.testFiles ?? 0),
+      uploadedCount: Number(detailed?.uploaded ?? uploadedFiles.length),
+      failedCount: Number(detailed?.failed ?? failedFiles.length),
+      remainingConflictsCount: remainingConflicts.length,
+      overwriteSelectedCount,
+      uploadedFiles,
+      failedFiles,
+      remainingConflicts,
+      issues: detailed?.issues || result.issues
     });
   }
 
@@ -999,59 +981,8 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   }
 
   protected validateFiles(): void {
-    if (this.isValidating()) return;
-    this.isValidating.set(true);
-    this.validationState.start(this.uiTranslate('ui-text.files-validation.checking-changes'));
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-
-    this.validationService
-      .createValidationTask(workspaceId, 'testFiles')
-      .pipe(
-        filter(() => this.appService.selectedWorkspaceId === workspaceId),
-        switchMap(task => this.waitForValidationTask(workspaceId, task)),
-        filter(() => this.appService.selectedWorkspaceId === workspaceId),
-        switchMap(task => {
-          if (task.status === 'failed') {
-            throw new Error(task.error || this.uiTranslate('ui-text.files-validation.validation-failed'));
-          }
-          this.validationState.finish(task.progress_message);
-
-          return this.validationService.getValidationResults(
-            workspaceId,
-            task.id
-          );
-        }),
-        takeUntil(this.appService.selectedWorkspaceId$.pipe(
-          filter(selectedWorkspaceId => selectedWorkspaceId !== workspaceId)
-        )),
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
-          this.isValidating.set(false);
-        })
-      )
-      .subscribe({
-        next: result => {
-          if (this.appService.selectedWorkspaceId !== workspaceId) return;
-          this.handleValidationResponse(result as FileValidationResultDto, workspaceId);
-        },
-        error: () => {
-          if (this.appService.selectedWorkspaceId !== workspaceId) return;
-          this.snackBar.open(
-            this.translate.instant('ws-admin.validation-failed'),
-            this.translate.instant('error.error_title'),
-            { duration: 3000 }
-          );
-        }
-      });
+    this.validationWorkflow.validate(() => this.loadTestFiles());
   }
-
-  private waitForValidationTask(
-    workspaceId: number,
-    task: ValidationTaskDto
-  ) { return this.validationState.watch(workspaceId, task); }
-
-  private updateValidationProgress(task: ValidationTaskDto): void { this.validationState.accept(task); }
 
   private handleDeleteResponse(
     success: boolean,
@@ -1067,150 +998,6 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     if (requestHandled) {
       this.tableCheckboxSelection.clear();
       this.loadTestFiles();
-    }
-  }
-
-  private handleValidationResponse(
-    res: boolean | FileValidationResultDto,
-    workspaceId = this.appService.selectedWorkspaceId
-  ): void {
-    const workspaceChanged$ = this.appService.selectedWorkspaceId$.pipe(
-      filter(selectedWorkspaceId => selectedWorkspaceId !== workspaceId)
-    );
-    this.isValidating.set(false);
-    if (res === false) {
-      this.snackBar.open(
-        this.translate.instant('ws-admin.validation-failed'),
-        this.translate.instant('error.error_title'),
-        { duration: 3000 }
-      );
-    } else if (typeof res !== 'boolean') {
-      if (!res.testTakersFound) {
-        const confirmRef = this.dialog.open(ConfirmDialogComponent, {
-          width: '400px',
-          data: {
-            title: this.uiTranslate('ui-text.test-files.no-test-takers-title'),
-            content:
-              this.uiTranslate('ui-text.test-files.create-test-takers-question'),
-            confirmButtonLabel: this.uiTranslate('process-overview.values.yes'),
-            showCancel: true
-          }
-        });
-
-        confirmRef.afterClosed().pipe(
-          takeUntil(workspaceChanged$),
-          takeUntilDestroyed(this.destroyRef)
-        ).subscribe(result => {
-          if (result === true) {
-            this.isLoading.set(true);
-
-            let creationPending = true;
-            this.fileService
-              .createDummyTestTakerFile(workspaceId)
-              .pipe(
-                takeUntil(workspaceChanged$),
-                takeUntilDestroyed(this.destroyRef),
-                finalize(() => {
-                  if (creationPending) this.isLoading.set(false);
-                })
-              )
-              .subscribe({
-                next: success => {
-                  creationPending = false;
-                  this.isLoading.set(false);
-
-                  if (success) {
-                    this.snackBar.open(
-                      this.uiTranslate('ui-text.test-files.test-takers-created'),
-                      'OK',
-                      { duration: 3000 }
-                    );
-                    this.loadTestFiles();
-                    timer(1000).pipe(
-                      takeUntil(workspaceChanged$),
-                      takeUntilDestroyed(this.destroyRef)
-                    ).subscribe(() => this.validateFiles());
-                  } else {
-                    this.snackBar.open(
-                      this.uiTranslate('ui-text.test-files.test-takers-create-failed'),
-                      this.translate.instant('error.error_title'),
-                      { duration: 3000 }
-                    );
-                  }
-                },
-                error: () => {
-                  creationPending = false;
-                  this.isLoading.set(false);
-
-                  this.snackBar.open(
-                    this.uiTranslate('ui-text.test-files.test-takers-create-failed'),
-                    this.translate.instant('error.error_title'),
-                    { duration: 3000 }
-                  );
-                }
-              });
-          } else {
-            this.snackBar.open(this.uiTranslate('ui-text.test-files.no-test-takers'), 'OK', {
-              duration: 3000
-            });
-
-            const validationResults = (res.validationResults || []).filter(
-              v => !!v?.testTaker
-            );
-            if (validationResults.length > 0) {
-              const dialogRef = this.dialog.open(FilesValidationDialogComponent, {
-                width: '90%',
-                maxWidth: '1400px',
-                maxHeight: '95vh',
-                panelClass: 'validation-dialog-container',
-                data: {
-                  validationResults,
-                  filteredTestTakers: res.filteredTestTakers,
-                  duplicateTestTakers: res.duplicateTestTakers,
-                  unusedTestFiles: res.unusedTestFiles,
-                  geogebra: res.geogebra,
-                  workspaceId
-                }
-              });
-
-              dialogRef.afterClosed().pipe(
-                takeUntil(workspaceChanged$),
-                takeUntilDestroyed(this.destroyRef)
-              ).subscribe((dialogResult: boolean) => {
-                if (dialogResult) {
-                  this.loadTestFiles();
-                }
-              });
-            }
-          }
-        });
-      } else {
-        const dialogRef = this.dialog.open(FilesValidationDialogComponent, {
-          width: '90%',
-          maxWidth: '1400px',
-          maxHeight: '95vh',
-          panelClass: 'validation-dialog-container',
-          data: {
-            validationResults: (res.validationResults || []).filter(
-              v => !!v?.testTaker
-            ),
-            filteredTestTakers: res.filteredTestTakers,
-            duplicateTestTakers: res.duplicateTestTakers,
-            unusedTestFiles: res.unusedTestFiles,
-            geogebra: res.geogebra,
-            workspaceId
-          }
-        });
-
-        dialogRef.afterClosed().pipe(
-          takeUntil(workspaceChanged$),
-          takeUntilDestroyed(this.destroyRef)
-        ).subscribe((result: boolean) => {
-          if (result) {
-            this.loadTestFiles();
-          }
-        });
-      }
     }
   }
 
