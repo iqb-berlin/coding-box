@@ -177,6 +177,18 @@ describe('AuthService', () => {
     expect(appService.createLoginRedirectUri).toHaveBeenCalledWith('/coding');
   });
 
+  it('clears drafts after explicit logout even if a sibling has already signed back in', async () => {
+    const revisions = storeSession();
+    TestBed.inject(AuthSessionState).establish(profile().profile);
+    revisions.set(EXPLICIT_LOGOUT_KEY, 'other-tab-logout');
+    revisions.set('coding-box-active-login', 'new-login');
+    await service.checkReturningSession();
+    httpMock.expectNone(`${url}session`);
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/box/#/home');
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('recognizes a pending callback after an external logout has cleared the verifier', () => {
     const tokens = storeSession();
     tokens.set(EXPLICIT_LOGOUT_KEY, 'external-logout');
@@ -282,15 +294,75 @@ describe('AuthService', () => {
     httpMock.expectNone('http://localhost:3333/api/workspaces');
   });
 
-  it('blocks the outgoing write if an account switches before the storage event', async () => {
+  it.each([
+    { sub: 'user', issuer: 'issuer', same: true },
+    { sub: 'different', issuer: 'issuer', same: false },
+    { sub: 'user', issuer: 'other', same: false }
+  ])('handles a sibling login in an active tab for $issuer / $sub', async ({ sub, issuer, same }) => {
     const revisions = storeSession();
-    const renewal = service.getValidSession();
+    Object.assign(appService, { needsReAuthentication: false, authBootstrapStatus: 'ready' });
+    Object.assign(TestBed.inject(Router), { url: '/coding?job=42' });
+    TestBed.inject(AuthSessionState).establish(profile().profile);
+    const recovery = TestBed.inject(SessionRecoveryService);
+    recovery.setOwnerId(JSON.stringify(['issuer', 'user']));
+    const capture = jest.fn(() => 'latest draft');
+    recovery.registerProvider({ key: 'note', capture });
+    revisions.set('coding-box-active-login', 'new-login');
+
+    const check = service.checkReturningSession();
+    const request = httpMock.expectOne(`${url}session`);
+    expect(locationMock.reload).not.toHaveBeenCalled();
+    request.flush(profile('new-login', sub, issuer));
+    await check;
+
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+    expect(replaceState).toHaveBeenCalledWith(null, '', same ? '/box/#/coding?job=42' : '/box/#/home');
+    if (same) {
+      expect(appService.clearAuthState).not.toHaveBeenCalled();
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(sessionStorageMock.setItem).toHaveBeenCalledWith('coding-box-session-recovery:note', expect.any(String));
+      const saved = JSON.parse(sessionStorageMock.setItem.mock.calls[0][1]);
+      expect(saved).toMatchObject({ data: 'latest draft', ownerId: JSON.stringify(['issuer', 'user']) });
+    } else {
+      expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+      expect(capture).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['user', 'other'])('blocks writes before the storage event and checks the new account once (%s)', async sub => {
+    const revisions = storeSession();
+    TestBed.inject(AuthSessionState).establish(profile().profile);
+    revisions.set('coding-box-active-login', 'new-login');
+    const write = firstValueFrom(TestBed.inject(HttpClient).post('http://localhost:3333/api/workspaces', {}));
+    const check = service.checkReturningSession();
+    const request = httpMock.expectOne(`${url}session`);
+    expect(request.request.headers.get('X-Previous-Login')).toBe('new-login');
+    expect(locationMock.reload).not.toHaveBeenCalled();
+    request.flush(profile('new-login', sub));
+    await expect(write).rejects.toBeInstanceOf(AuthRequestCancelledError);
+    await check;
+    httpMock.expectNone('http://localhost:3333/api/workspaces');
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+    expect(appService.clearAuthState).toHaveBeenCalledTimes(sub === 'user' ? 0 : 1);
+  });
+
+  it('keeps drafts and reports a username conflict during renewal until an explicit retry', async () => {
+    storeSession();
+    TestBed.inject(AuthSessionState).establish(profile().profile);
+    const capture = jest.spyOn(TestBed.inject(SessionRecoveryService), 'captureRegisteredDrafts');
+    const check = service.checkReturningSession();
+    httpMock.expectOne(`${url}session`).flush({ requestId: 'conflict-1' }, { status: 409, statusText: 'Conflict' });
+    await check;
+    expect(service.refreshFailure()).toMatchObject({ code: 'account-conflict', requestId: 'conflict-1' });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(appService.clearAuthState).not.toHaveBeenCalled();
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+    await expect(service.getValidSession()).rejects.toMatchObject({ code: 'account-conflict' });
+    httpMock.expectNone(`${url}session`);
+    const retry = service.getValidSession(-1);
     httpMock.expectOne(`${url}session`).flush(profile());
-    await renewal;
-    TestBed.inject(AuthSessionState).establish(service.getLoggedUser());
-    revisions.set('coding-box-active-login', 'other');
-    await expect(service.getValidSession()).rejects.toBeInstanceOf(AuthRequestCancelledError);
-    expect(locationMock.reload).toHaveBeenCalled();
+    await expect(retry).resolves.toBe('login');
+    expect(service.refreshFailure()).toBeNull();
   });
 
   it('expires the account and returns to the login page on remote revocation', async () => {

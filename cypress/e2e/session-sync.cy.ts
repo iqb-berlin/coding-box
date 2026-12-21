@@ -154,6 +154,59 @@ describe('Account actions and session changes in other tabs', () => {
     cy.get('.auth-refresh-unavailable').should('not.exist');
   });
 
+  for (const sameAccount of [true, false]) {
+    it(`keeps the active route and draft only for the same account after a sibling login (same: ${sameAccount})`, () => {
+      const key = 'coding-box-session-recovery:note';
+      cy.visit('/#' + route, {
+        onBeforeLoad(win) {
+          login(win.localStorage);
+        }
+      });
+      cy.wait('@authData');
+      cy.get('coding-box-my-coding-jobs').should('be.visible');
+      cy.window().then((win) => {
+        win.sessionStorage.setItem(key, JSON.stringify({
+          key: 'note', version: 1, data: 'unsaved text', createdAt: Date.now(), expiresAt: Date.now() + 60000,
+          ownerId: JSON.stringify(['https://issuer.example', identity])
+        }));
+      });
+      if (!sameAccount) stubSession(identity, { iss: 'https://other.example' });
+      changeInSibling((store) => {
+        store.setItem('coding-box-login-revision', 'second-login');
+        store.setItem(activeLogin, 'second-login');
+      });
+      cy.wait('@authData');
+      cy.location('hash').should('eq', sameAccount ? '#' + route : '#/home');
+      cy.window().should((win) => {
+        const draft = win.sessionStorage.getItem(key);
+        if (sameAccount) expect(draft).to.contain('unsaved text');
+        else expect(draft).to.be.null;
+      });
+    });
+  }
+
+  it('shows a name conflict on renewal and lets the user recheck after the account is corrected', () => {
+    cy.visit('/#' + route, {
+      onBeforeLoad(win) {
+        login(win.localStorage);
+      }
+    });
+    cy.get('coding-box-my-coding-jobs').should('be.visible');
+    cy.intercept('POST', '**/api/auth/session', { statusCode: 409, body: { requestId: 'conflict-1' } });
+    cy.window().then((win) => {
+      win.dispatchEvent(new Event('focus'));
+    });
+    cy.get('.auth-refresh-unavailable')
+      .should('contain.text', 'Der Anmeldename ist bereits einem anderen Konto zugeordnet.')
+      .and('contain.text', 'conflict-1')
+      .and('not.contain.text', 'vorübergehend nicht verfügbar');
+    cy.intercept('POST', '**/api/auth/session', { body: browserSession(identity) }).as('recheck');
+    cy.get('.auth-refresh-unavailable button').then((button) => button[0].click());
+    cy.wait('@recheck');
+    cy.get('.auth-refresh-unavailable').should('not.exist');
+    cy.location('hash').should('eq', '#' + route);
+  });
+
   it('removes the refresh warning in an open workspace when another tab renews the session', () => {
     cy.visit('/#' + route, {
       onBeforeLoad(win) {

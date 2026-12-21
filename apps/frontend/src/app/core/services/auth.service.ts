@@ -83,15 +83,19 @@ export class AuthService {
     if (!revision) return undefined;
     if (this.switchingIdentity) throw new AuthRequestCancelledError();
     if (this.session.isLoggedIn() && this.session.acceptedRevision !== revision) {
-      this.restartWithStoredCredentials();
-      throw new AuthRequestCancelledError();
+      // A write can notice a sibling login before the storage event. Verify the new
+      // account first, but never replay the old request under the new revision.
+      await this.checkReturningSession();
+      throw this.refreshFailure() ?? new AuthRequestCancelledError();
     }
     // A provider check on tab return must also gate writes with an unexpired profile.
     if (this.refreshInFlight?.revision === revision) return this.refreshInFlight.promise;
+    const failure = this.refreshFailure();
+    if (failure?.code === 'account-conflict' && minValidity >= 0) throw failure;
     const profile = this.getLoggedUser();
-    if (profile?.exp && profile.iat && !this.refreshFailure() && minValidity >= 0 &&
+    if (profile?.exp && profile.iat && !failure && minValidity >= 0 &&
       profile.exp > Date.now() / 1000 + Math.min(minValidity, (profile.exp - profile.iat) / 10)) return revision;
-    return this.resume(revision, minValidity < 0 || !!this.refreshFailure());
+    return this.resume(revision, minValidity < 0 || !!failure);
   }
 
   hasValidSession(): boolean {
@@ -301,17 +305,37 @@ export class AuthService {
         if (this.appService.needsReAuthentication) await this.router.navigateByUrl('/home', { replaceUrl: true });
         return;
       }
-      if (this.appService.authBootstrapStatus === 'refresh-unavailable' && !wasLoggedIn) return;
-      const user = this.getLoggedUser();
-      if (!wasLoggedIn || revision !== previous) {
-        const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(recoveryOwner(user));
-        this.restartWithStoredCredentials(recover || this.isLoginPage() ? this.appService.reAuthenticationReturnUrl : undefined, recover);
-      } else {
-        this.session.establish(user);
-      }
+      this.acceptReturningSession(revision, previous, wasLoggedIn);
     } catch (error) {
       if (!(error instanceof AuthRefreshUnavailableError || error instanceof AuthRequestCancelledError)) throw error;
     }
+  }
+
+  private acceptReturningSession(revision: string, previous: string | null, wasLoggedIn: boolean): void {
+    if (this.appService.authBootstrapStatus === 'refresh-unavailable' && !wasLoggedIn) return;
+    const user = this.getLoggedUser();
+    if (this.switchingIdentity || !user || revision !== this.getLoginRevision()) return;
+    if (wasLoggedIn && revision === previous) {
+      this.session.establish(user);
+      return;
+    }
+    const owner = recoveryOwner(user);
+    if (wasLoggedIn) {
+      // The accepted profile still belongs to this tab. The fresh profile is
+      // server-confirmed and can represent either a profile edit or a new user.
+      const accepted = this.session.loggedUser();
+      if (accepted?.iss === user.iss && accepted?.sub === user.sub) {
+        this.sessionRecovery.setOwnerId(owner);
+        this.sessionRecovery.captureRegisteredDrafts();
+        this.restartWithStoredCredentials(this.router.url, true);
+      } else {
+        this.restartWithStoredCredentials();
+      }
+      return;
+    }
+    const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(owner);
+    const resumeRoute = recover || (!this.appService.needsReAuthentication && this.isLoginPage());
+    this.restartWithStoredCredentials(resumeRoute ? this.appService.reAuthenticationReturnUrl : undefined, recover);
   }
 
   getRoles(): string[] {
@@ -360,8 +384,9 @@ export class AuthService {
       }
       const response = error instanceof HttpErrorResponse ? error : undefined;
       const requestId = response?.headers.get('X-Request-Id') || response?.error?.requestId;
+      const providerError = response?.error?.code === 'configuration-error' ? 'configuration-error' : 'provider-unavailable';
       const failure = new AuthRefreshUnavailableError(
-        response?.error?.code === 'configuration-error' ? 'configuration-error' : 'provider-unavailable',
+        response?.status === 409 ? 'account-conflict' : providerError,
         response?.status,
         typeof requestId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(requestId) ? requestId : ''
       );

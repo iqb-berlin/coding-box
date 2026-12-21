@@ -92,7 +92,7 @@ export class ErrorMessageDisplayComponent {
     const refreshRecoveryPending = this.authService.refreshFailure() !== null;
     this.retryingAuthentication.set(true);
     try {
-      const token = await this.authService.getValidSession();
+      const token = await this.authService.getValidSession(refreshRecoveryPending ? -1 : undefined);
       if (!token && refreshRecoveryPending && this.appService.needsReAuthentication) {
         await this.router.navigateByUrl('/home', { replaceUrl: true });
       } else if (token && generation === this.authService.getSessionGeneration()) {

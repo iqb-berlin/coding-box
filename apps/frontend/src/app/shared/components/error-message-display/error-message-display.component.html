@@ -53,7 +53,11 @@
       <mat-icon class="error-icon">cloud_off</mat-icon>
       <div class="error-text">
         <h3>{{ (authService.refreshFailure() ? 'error.auth_refresh_unavailable_title' : 'error.auth_provider_unavailable_title') | translate }}</h3>
+        @if (failure.code === 'account-conflict') {
+        <p>{{ 'error.auth_account_conflict' | translate }}</p>
+        } @else {
         <p>{{ (failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : authService.refreshFailure() ? 'error.auth_refresh_unavailable_message' : 'error.auth_provider_unavailable_message') | translate }}</p>
+        }
         @if (failure.requestId) {
         <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
         }

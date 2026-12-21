@@ -173,6 +173,19 @@ describe('ErrorMessageDisplayComponent', () => {
     expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
   });
 
+  it('shows the account conflict message during renewal and allows an explicit recheck', async () => {
+    appService.needsReAuthentication = false;
+    authService.refreshFailure.set(new AuthRefreshUnavailableError('account-conflict', 409, 'conflict-id'));
+    fixture.detectChanges();
+    const banner = fixture.nativeElement.querySelector('.auth-refresh-unavailable');
+    expect(banner.textContent).toContain('error.auth_account_conflict');
+    expect(banner.textContent).toContain('conflict-id');
+    expect(banner.textContent).not.toContain('error.auth_refresh_unavailable_message');
+    banner.querySelector('button').click();
+    await fixture.whenStable();
+    expect(authService.getValidSession).toHaveBeenCalledWith(-1);
+  });
+
   it('keeps an unavailable renewal visible and offers retry without expiring the session', async () => {
     appService.needsReAuthentication = false;
     authService.refreshFailure.set(new AuthRefreshUnavailableError('provider-unavailable', 503, 'request-123'));
