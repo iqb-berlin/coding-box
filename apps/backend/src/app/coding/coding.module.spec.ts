@@ -65,7 +65,7 @@ import { CodingProcessService } from '../database/services/coding/coding-process
 import { AutocoderBatchDataService } from '../database/services/coding/autocoder-batch-data.service';
 import { AutocoderSchemeService } from '../database/services/coding/autocoder-scheme.service';
 import { AutocoderResponseService } from '../database/services/coding/autocoder-response.service';
-import { AutocoderEngineService } from '../database/services/coding/autocoder-engine.service';
+import { AutocoderAdapterService } from '../database/services/coding/autocoder-adapter.service';
 import { AutocoderDerivedService } from '../database/services/coding/autocoder-derived.service';
 import { CODING_PROCESS_CACHE_INVALIDATOR } from '../database/services/coding/coding-process-cache-invalidator.token';
 import { WorkspaceFileQueryService } from '../database/services/workspace/workspace-file-query.service';
@@ -188,9 +188,9 @@ describe('CodingModule', () => {
       ] as const) expect(Reflect.get(codingProcess, field)).toBe(module.get(provider));
       const responseCoding = module.get(AutocoderResponseService);
       expect(Reflect.get(responseCoding, 'schemes')).toBe(module.get(AutocoderSchemeService));
-      expect(Reflect.get(responseCoding, 'engine')).toBe(module.get(AutocoderEngineService));
+      expect(Reflect.get(responseCoding, 'adapter')).toBe(module.get(AutocoderAdapterService));
       expect(Reflect.get(responseCoding, 'derived')).toBe(module.get(AutocoderDerivedService));
-      expect(Reflect.get(module.get(AutocoderDerivedService), 'engine')).toBe(module.get(AutocoderEngineService));
+      expect(Reflect.get(module.get(AutocoderDerivedService), 'adapter')).toBe(module.get(AutocoderAdapterService));
       const freshness = module.select(CodingFreshnessModule);
       const freshnessFacade = freshness.get(CodingFreshnessService, { strict: true });
       const freshnessQueries = freshness.get(CodingFreshnessQueryService, { strict: true });

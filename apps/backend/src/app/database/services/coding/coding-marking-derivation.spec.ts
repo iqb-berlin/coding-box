@@ -1,5 +1,5 @@
 import { CodingScheme, VariableCodingData } from '@iqbspecs/coding-scheme';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 import { AutocoderDerivedService } from './autocoder-derived.service';
 import { AutocoderSchemeService } from './autocoder-scheme.service';
 import { AutocoderResponseService } from './autocoder-response.service';
@@ -77,11 +77,11 @@ describe('marking derivation through the backend run-2 calculation', () => {
   ])('preserves the schema outcome and v2 inputs (%j)', async (
     automaticResidual, sourceCode, sourceStatus, reachedStatus, expectedStatus, expectedScore
   ) => {
-    const engine = new AutocoderEngineService();
+    const adapter = new AutocoderAdapterService();
     const schemes = {
       validateCodingSchemeForUnit: jest.fn().mockResolvedValue(undefined)
     } as unknown as AutocoderSchemeService;
-    const service = new AutocoderResponseService(engine, new AutocoderDerivedService(engine), schemes);
+    const service = new AutocoderResponseService(adapter, new AutocoderDerivedService(adapter), schemes);
     const rows = [
       createResponse(1, '03a', {
         value: '[]',

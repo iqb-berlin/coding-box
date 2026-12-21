@@ -7,7 +7,7 @@ import {
   AutocoderResponse, CompleteDerivedTuple, CompleteDerivedTupleResolution, CompleteDerivedTuplePreservationReason, CompleteDerivedRecalculation
 } from './coding-process.types';
 import { normalizeVariableId, autocoderResultKey, normalizeAutocoderValueForComparison } from './autocoder-response.util';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 
 const CODING_COMPLETE_STATUS = statusStringToNumber('CODING_COMPLETE');
 const CODING_INCOMPLETE_STATUS = statusStringToNumber('CODING_INCOMPLETE');
@@ -39,7 +39,7 @@ type DerivedTarget = {
 export class AutocoderDerivedService {
   private readonly logger = new Logger(AutocoderDerivedService.name);
 
-  constructor(private readonly engine: AutocoderEngineService) {}
+  constructor(private readonly adapter: AutocoderAdapterService) {}
 
   isLegacyGeneratedInvalidDerivedResponse(
     response: ResponseEntity,
@@ -285,7 +285,7 @@ export class AutocoderDerivedService {
     return {
       targetResults: resultsByTarget,
       authoritativeResults: requiresAuthoritativeRecalculation ?
-        this.engine.codeAutocoderResponses(workingInput, variableCodings) :
+        this.adapter.codeAutocoderResponses(workingInput, variableCodings) :
         null,
       independentRecalculationAvailable: true
     };
@@ -452,7 +452,7 @@ export class AutocoderDerivedService {
         score: undefined
       } : response;
     });
-    const recalculatedResults = this.engine.codeAutocoderResponses(
+    const recalculatedResults = this.adapter.codeAutocoderResponses(
       recalculationInput,
       variableCodings
     );

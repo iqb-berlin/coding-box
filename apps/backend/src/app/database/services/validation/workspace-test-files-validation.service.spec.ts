@@ -109,7 +109,7 @@ describe('WorkspaceTestFilesValidationService', () => {
 
     const expectedHash = crypto.createHash('sha256');
     expectedHash.update(JSON.stringify({
-      cacheVersion: 6,
+      cacheVersion: 7,
       exclusions: {
         ignoredUnits: [],
         ignoredBooklets: [],
@@ -119,7 +119,7 @@ describe('WorkspaceTestFilesValidationService', () => {
     }));
     expectedHash.update('\n');
 
-    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(6);
+    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(7);
     expect(fingerprint).toBe(expectedHash.digest('hex'));
   });
 
@@ -447,13 +447,13 @@ describe('WorkspaceTestFilesValidationService', () => {
     expect(packagedSchema).toEqual(publishedSchema);
   });
 
-  it('accepts the 3.5 source options and still rejects unknown options', async () => {
+  it('accepts the 3.6 source options and still rejects unknown options', async () => {
     const file = (name: string, processing: string[]) => ({
       file_id: name,
       filename: name,
       file_type: 'Resource',
       data: JSON.stringify({
-        version: '3.5',
+        version: '3.6',
         variableCodings: [{
           id: 'combined',
           sourceType: 'CONCAT_CODE',
@@ -464,7 +464,11 @@ describe('WorkspaceTestFilesValidationService', () => {
       })
     });
     fileUploadRepository.find.mockResolvedValue([
-      file('CURRENT.VOCS', ['TAKE_DISPLAYED_AS_ZERO_IF_PARTIAL', 'TAKE_EMPTY_AS_ZERO_IF_PARTIAL']),
+      file('CURRENT.VOCS', [
+        'TAKE_DISPLAYED_AS_ZERO_IF_PARTIAL',
+        'TAKE_EMPTY_AS_ZERO_IF_PARTIAL',
+        'TAKE_NOT_REACHED_AS_ZERO_IF_PARTIAL'
+      ]),
       file('UNKNOWN.VOCS', ['UNKNOWN_OPTION'])
     ]);
     const results = await validator.validateAllCodingSchemes(1);

@@ -9,7 +9,7 @@ import { omitShadowedGeneratedSourcePlaceholders } from './autocoder-source-plac
 import {
   AutocoderPersistenceSource, AutocoderPreflightContext, AutocoderResponse, CompleteDerivedRecalculation, CompleteDerivedTupleResolution
 } from './coding-process.types';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 import { AutocoderDerivedService } from './autocoder-derived.service';
 import { AutocoderSchemeService } from './autocoder-scheme.service';
 import {
@@ -48,7 +48,7 @@ export class AutocoderResponseService {
   private readonly logger = new Logger(AutocoderResponseService.name);
 
   constructor(
-    private readonly engine: AutocoderEngineService,
+    private readonly adapter: AutocoderAdapterService,
     private readonly derived: AutocoderDerivedService,
     private readonly schemes: AutocoderSchemeService
   ) {}
@@ -200,7 +200,7 @@ export class AutocoderResponseService {
 
     const inputResponses = responses.map(response => this.createInputResponse(response, autoCoderRun, scheme.variableCodings || []));
 
-    const codedResults = this.engine.codeAutocoderResponses(
+    const codedResults = this.adapter.codeAutocoderResponses(
       inputResponses,
       scheme.variableCodings || [],
       responses.map(response => ({

@@ -2,7 +2,7 @@ import { EntityManager, Repository } from 'typeorm';
 import FileUpload from '../../entities/file_upload.entity';
 import { RuntimeConfigService } from '../../../config/runtime-config.service';
 import { WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 import { AutocoderSchemeService } from './autocoder-scheme.service';
 
 describe('AutocoderSchemeService cache lifecycle', () => {
@@ -25,7 +25,7 @@ describe('AutocoderSchemeService cache lifecycle', () => {
       { find } as unknown as Repository<FileUpload>,
       {} as WorkspaceFileMetadataReader,
       { autocoderSchemaValidationMode: 'compatible' } as RuntimeConfigService,
-      new AutocoderEngineService()
+      new AutocoderAdapterService()
     );
   });
 

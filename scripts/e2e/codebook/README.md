@@ -62,13 +62,16 @@ ZIP entry. The JSON comparison is structural and complete.
 
 The report includes build and runner SHA-256 values, package version and SHA-512
 integrity, jobs, progress, worker timestamps, expected scope/options, actual
-download hashes, independent
-Responses 5.2.0 results and PostgreSQL result rows. Exports cover all/job/bundle/
+download hashes, direct `@iqb/responses` results and PostgreSQL result rows.
+Expected SOLVER statuses and codes are specified independently in the fixture.
+Exports cover all/job/bundle/
 intersection/reverse scopes, score/instruction toggles, missing profiles,
 internal IDs before aliases, and legacy metadata values `0` and `false`.
 Six SOLVER cases cover rounding/equality near zero, NULL, non-finite results,
 read-only configuration and a scientific-notation text value; each includes
-an actual dependent SUM_SCORE. Failed Codebook scope and invalid Autocoder
+an actual dependent SUM_SCORE. A 3.6 scheme checks that CONCAT_CODE stores
+`2_x` with code and score 3 while the second source stays NOT_REACHED.
+Failed Codebook scope and invalid Autocoder
 namespace must fail in the queue; failed Autocoder preflight must leave every
 response unchanged.
 

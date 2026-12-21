@@ -1,15 +1,15 @@
 import { Injectable } from '@nestjs/common';
+import { CodingSchemeFactory } from '@iqb/responses';
 import { VariableCodingData } from '@iqbspecs/coding-scheme';
-import { CodingSchemeFactory as CompatibleCodingSchemeFactory } from './generated/autocoder-compatibility-engine';
 import { createAutocoderOutputShadows } from './autocoder-output-shadow.util';
 import {
   AutocoderInputOrigin, AutocoderNamespace, AutocoderNamespaceComponent, AutocoderResponse
 } from './coding-process.types';
 import { normalizeVariableId, autocoderResultKey } from './autocoder-response.util';
 
-/** Adapts public aliases and generated-response provenance to the engine namespace without database access. */
+/** Maps stored responses to @iqb/responses and prepares its results for persistence. */
 @Injectable()
-export class AutocoderEngineService {
+export class AutocoderAdapterService {
   createAutocoderNamespace(
     variableCodings: VariableCodingData[]
   ): AutocoderNamespace {
@@ -180,7 +180,7 @@ export class AutocoderEngineService {
 
     const namespace = this.createAutocoderNamespace(variableCodings);
     const canonicalResponses = this.canonicalizeInputs(responses, namespace, inputOrigins);
-    const canonicalResults = CompatibleCodingSchemeFactory.code(
+    const canonicalResults = CodingSchemeFactory.code(
       canonicalResponses,
       namespace.variableCodings
     );

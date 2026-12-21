@@ -72,7 +72,7 @@ import { EmptyResponseSelectionService } from '../database/services/coding/empty
 import { CodingExportService } from '../database/services/coding/coding-export.service';
 import { CodingProcessService } from '../database/services/coding/coding-process.service';
 import { AutocoderBatchDataService } from '../database/services/coding/autocoder-batch-data.service';
-import { AutocoderEngineService } from '../database/services/coding/autocoder-engine.service';
+import { AutocoderAdapterService } from '../database/services/coding/autocoder-adapter.service';
 import { AutocoderDerivedService } from '../database/services/coding/autocoder-derived.service';
 import { AutocoderSchemeService } from '../database/services/coding/autocoder-scheme.service';
 import { AutocoderResponseService } from '../database/services/coding/autocoder-response.service';
@@ -189,7 +189,7 @@ import { UserModule } from '../user/user.module';
     CodingResultsService,
     CodingExportService,
     AutocoderBatchDataService,
-    AutocoderEngineService,
+    AutocoderAdapterService,
     AutocoderDerivedService,
     AutocoderSchemeService,
     AutocoderResponseService,
