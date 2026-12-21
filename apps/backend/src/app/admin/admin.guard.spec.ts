@@ -47,14 +47,10 @@ describe('AdminGuard (Backend)', () => {
   } as unknown as ExecutionContext);
 
   describe('Security Validation - Admin Access', () => {
-    it('should allow access directly from JWT admin claim', async () => {
-      const context = createMockExecutionContext('oidc-admin', true);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-      expect(usersService.findUserByIdentity).not.toHaveBeenCalled();
-      expect(authService.isAdminUser).not.toHaveBeenCalled();
+    it('denies a stale JWT admin claim after revocation', async () => {
+      authService.isAdminUser.mockResolvedValue(false);
+      await expect(guard.canActivate(createMockExecutionContext('3', true))).rejects.toThrow('Admin privileges required');
+      expect(authService.isAdminUser).toHaveBeenCalledWith(3);
     });
 
     it('should allow access for admin user', async () => {

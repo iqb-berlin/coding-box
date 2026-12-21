@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EntityManager, In } from 'typeorm';
+import { hasSystemAdmin } from '../users/provider-account';
 import User from '../../entities/user.entity';
 import { lockWorkspaceTestResultsMutationInTransaction } from './workspace-test-results-lock.util';
 import WorkspaceUser from '../../entities/workspace_user.entity';
@@ -35,10 +36,11 @@ export async function getCodingActor(manager: EntityManager, workspaceId: number
   }
   const user = await manager.findOne(User, { where: { id: userId as number } });
   if (!user) throw new ForbiddenException('Coding manager not found');
-  const access = user.isAdmin ? null : await manager.findOne(WorkspaceUser, {
+  const isAdmin = hasSystemAdmin(user);
+  const access = isAdmin ? null : await manager.findOne(WorkspaceUser, {
     where: { workspaceId, userId: user.id }
   });
-  return { userId: user.id, isAdmin: user.isAdmin, accessLevel: access?.accessLevel ?? 0 };
+  return { userId: user.id, isAdmin, accessLevel: access?.accessLevel ?? 0 };
 }
 
 export async function assertCodingResourceCreation(manager: EntityManager, workspaceId: number, userId?: number | null): Promise<number> {

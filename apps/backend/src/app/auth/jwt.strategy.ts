@@ -1,6 +1,7 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { passportJwtSecret } from 'jwks-rsa';
 import { UsersService } from '../database/services/users';
@@ -44,7 +45,10 @@ function createSecretProvider(issuer: string | undefined, jwksUri: string | unde
   };
 }
 
-interface OidcJwtPayload {
+export interface OidcJwtPayload {
+  iat?: number;
+  exp?: number;
+  sid?: string;
   sub?: string;
   iss?: string;
   preferred_username?: string;
@@ -59,6 +63,9 @@ interface OidcJwtPayload {
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   private readonly oAuth2ClientId?: string;
+  private readonly issuer?: string;
+  private readonly signingKey: ReturnType<typeof createSecretProvider>;
+  private readonly verifier = new JwtService();
 
   constructor(
     configService: ConfigService,
@@ -68,15 +75,38 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const oidcJwksUri = configService.get<string>('OIDC_JWKS_URI');
     const oAuth2ClientId = configService.get<string>('OAUTH2_CLIENT_ID');
 
+    const signingKey = createSecretProvider(oidcIssuer, oidcJwksUri, oAuth2ClientId);
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKeyProvider: createSecretProvider(oidcIssuer, oidcJwksUri, oAuth2ClientId),
+      secretOrKeyProvider: signingKey,
       issuer: `${oidcIssuer}`,
       algorithms: ['RS256']
     });
 
     this.oAuth2ClientId = oAuth2ClientId;
+    this.signingKey = signingKey;
+    this.issuer = oidcIssuer;
+  }
+
+  async verifySessionToken(token: string, request: RequestWithRequestId): Promise<OidcJwtPayload> {
+    const key = await new Promise<string | Buffer>((resolve, reject) => {
+      this.signingKey(request, token, (error, value) => {
+        if (error || !value) reject(error ?? new AuthFailureException('session-invalid'));
+        else resolve(value);
+      });
+    });
+    try {
+      const payload = await this.verifier.verifyAsync<OidcJwtPayload>(token, {
+        publicKey: key, issuer: this.issuer, algorithms: ['RS256']
+      });
+      if (!this.isTokenForConfiguredClient(payload) || !payload.exp || !payload.iat || !payload.sub) {
+        throw new UnauthorizedException();
+      }
+      return payload;
+    } catch {
+      throw new AuthFailureException('session-invalid');
+    }
   }
 
   async validate(payload: OidcJwtPayload) {
@@ -85,8 +115,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const identity = this.getIdentity(payload);
-    const username = this.getUsername(payload, identity);
-    const isAdmin = payload.realm_access?.roles?.includes('admin') || false;
+    const username = payload.preferred_username?.trim() || '';
+    const { iat, exp } = payload;
+    if (typeof iat !== 'number' || typeof exp !== 'number' || !Number.isSafeInteger(iat) ||
+      !Number.isSafeInteger(exp) || iat > Math.floor(Date.now() / 1000) || exp <= iat) {
+      throw new UnauthorizedException('Invalid token lifetime');
+    }
+    const isAdmin = Array.isArray(payload.realm_access?.roles) && payload.realm_access.roles.includes('admin');
     const userId = await this.usersService.createOidcProviderUser({
       identity,
       issuer: payload.iss || '',
@@ -95,7 +130,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       firstName: payload.given_name,
       lastName: payload.family_name,
       isAdmin
-    });
+    }, { issuedAt: iat, expiresAt: exp, admin: isAdmin });
 
     return {
       userId,
@@ -121,14 +156,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   private getIdentity(payload: OidcJwtPayload): string {
-    if (!payload.sub || !payload.sub.trim()) {
+    if (!payload.sub || payload.sub !== payload.sub.trim()) {
       throw new UnauthorizedException('JWT subject is missing');
     }
 
     return payload.sub.trim();
-  }
-
-  private getUsername(payload: OidcJwtPayload, identity: string): string {
-    return payload.preferred_username?.trim() || identity;
   }
 }

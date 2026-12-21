@@ -25,12 +25,6 @@ export class AdminGuard implements CanActivate {
     const req = context.switchToHttp().getRequest();
     const requestUser = req.user as RequestUser | undefined;
 
-    // Prefer the role claim from the validated JWT.
-    // This avoids blocking admin actions when the DB flag is stale.
-    if (requestUser?.isAdmin === true) {
-      return true;
-    }
-
     let userId = getDatabaseUserId(requestUser);
 
     if (!userId) {

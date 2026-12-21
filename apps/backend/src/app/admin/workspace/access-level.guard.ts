@@ -48,11 +48,6 @@ export class AccessLevelGuard implements CanActivate {
       throw new UnauthorizedException('User ID not found in request');
     }
 
-    // Prefer the admin claim from validated JWT data.
-    if (request.user?.isAdmin === true) {
-      return true;
-    }
-
     let userId: number;
     if (typeof requestUserId === 'number') {
       userId = requestUserId;

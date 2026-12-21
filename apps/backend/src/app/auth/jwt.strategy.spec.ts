@@ -24,6 +24,8 @@ describe('JwtStrategy', () => {
     const strategy = createStrategy();
 
     await expect(strategy.validate({
+      iat: 100,
+      exp: 400,
       sub: 'oidc-user-id',
       iss: 'https://issuer.example.test',
       preferred_username: 'tester',
@@ -47,13 +49,15 @@ describe('JwtStrategy', () => {
       firstName: 'Test',
       lastName: 'User',
       isAdmin: true
-    });
+    }, { issuedAt: 100, expiresAt: 400, admin: true });
   });
 
   it('accepts tokens issued for the configured client through aud', async () => {
     const strategy = createStrategy();
 
     await expect(strategy.validate({
+      iat: 100,
+      exp: 400,
       sub: 'oidc-user-id',
       preferred_username: 'tester',
       aud: ['account', 'coding-box']
@@ -67,6 +71,8 @@ describe('JwtStrategy', () => {
     const strategy = createStrategy();
 
     await expect(strategy.validate({
+      iat: 100,
+      exp: 400,
       sub: 'oidc-user-id',
       preferred_username: 'tester',
       azp: 'other-client',
@@ -79,6 +85,8 @@ describe('JwtStrategy', () => {
     const strategy = createStrategy();
 
     await expect(strategy.validate({
+      iat: 100,
+      exp: 400,
       preferred_username: 'tester',
       azp: 'coding-box'
     })).rejects.toThrow(UnauthorizedException);

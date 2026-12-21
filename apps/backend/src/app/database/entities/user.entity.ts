@@ -18,7 +18,19 @@ class User {
   issuer: string;
 
   @Column({ type: 'boolean' })
-  isAdmin: boolean;
+  isAdmin: boolean; // Explicit local grant only.
+
+  @Column({ name: 'provider_admin_until', type: 'timestamptz', nullable: true })
+  providerAdminUntil?: Date | null;
+
+  @Column({ name: 'provider_issued_at', type: 'integer', nullable: true })
+  providerIssuedAt?: number | null;
+
+  @Column({ name: 'session_version', type: 'integer', default: 0 })
+  sessionVersion?: number;
+
+  @Column({ name: 'admin_review_required', type: 'boolean', default: false })
+  adminReviewRequired?: boolean;
 
   @Column({ type: 'varchar' })
   username: string;
