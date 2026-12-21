@@ -106,62 +106,30 @@ export class PersonPersistenceService {
     });
   }
 
-  /**
-   * Mark persons as not to be considered
-   *
-   * @param workspaceId - The workspace identifier
-   * @param logins - Array of login names to mark
-   * @returns True if any persons were updated
-   */
-  async markPersonsAsNotConsidered(workspaceId: number, logins: string[]): Promise<boolean> {
-    try {
-      if (!workspaceId || !logins || logins.length === 0) {
-        this.logger.warn('Invalid parameters for markPersonsAsNotConsidered');
-        return false;
-      }
-
-      const result = await this.manager.getRepository(Persons).update(
-        {
-          workspace_id: workspaceId,
-          login: In(logins)
-        },
-        { consider: false }
-      );
-
-      this.logger.log(`Marked ${result.affected} persons as not to be considered in workspace ${workspaceId}`);
-      return (result.affected ?? 0) > 0;
-    } catch (error) {
-      this.logger.error(`Error marking persons as not considered: ${getErrorMessage(error)}`, getErrorStack(error));
-      return false;
-    }
+  markPersonsAsNotConsidered(workspaceId: number, logins: string[]): Promise<boolean> {
+    return this.updateConsideration(workspaceId, logins, false);
   }
 
-  /**
-   * Mark persons as to be considered
-   *
-   * @param workspaceId - The workspace identifier
-   * @param logins - Array of login names to mark
-   * @returns True if any persons were updated
-   */
-  async markPersonsAsConsidered(workspaceId: number, logins: string[]): Promise<boolean> {
+  markPersonsAsConsidered(workspaceId: number, logins: string[]): Promise<boolean> {
+    return this.updateConsideration(workspaceId, logins, true);
+  }
+
+  /** Both endpoints address all persons with a matching login in this workspace. */
+  private async updateConsideration(workspaceId: number, logins: string[], consider: boolean): Promise<boolean> {
+    if (!workspaceId || !logins?.length) {
+      this.logger.warn('Missing workspace or logins for person update');
+      return false;
+    }
+
     try {
-      if (!workspaceId || !logins || logins.length === 0) {
-        this.logger.warn('Invalid parameters for markPersonsAsConsidered');
-        return false;
-      }
-
       const result = await this.manager.getRepository(Persons).update(
-        {
-          workspace_id: workspaceId,
-          login: In(logins)
-        },
-        { consider: true }
+        { workspace_id: workspaceId, login: In(logins) },
+        { consider }
       );
-
-      this.logger.log(`Marked ${result.affected} persons as considered in workspace ${workspaceId}`);
+      this.logger.log(`Updated consider=${consider} for ${result.affected} persons in workspace ${workspaceId}`);
       return (result.affected ?? 0) > 0;
     } catch (error) {
-      this.logger.error(`Error marking persons as considered: ${getErrorMessage(error)}`, getErrorStack(error));
+      this.logger.error(`Error updating persons in workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
       return false;
     }
   }

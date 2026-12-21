@@ -29,7 +29,6 @@ import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/
 import { CoderService } from '../../services/coder.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { DoubleCodedReviewApiService } from '../../services/double-coded-review-api.service';
-import type { ManualCodingPlanningSnapshot } from '../../services/manual-coding-planning-snapshot.model';
 import { AggregationSettingsResponse, TestPersonCodingService } from '../../services/test-person-coding.service';
 import { CohensKappaStatisticsComponent } from '../cohens-kappa-statistics/cohens-kappa-statistics.component';
 import { DoubleCodedReviewComponent } from '../double-coded-review/double-coded-review.component';
@@ -238,23 +237,13 @@ describe('CodingManagementManualComponent', () => {
   it('should keep tracking the response-analysis guard after destroy while analysis is calculating', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        setResponseAnalysisGuardRunning: (
-          workspaceId: number,
-          isRunning: boolean
-        ) => void;
-        trackResponseAnalysisGuardUntilComplete: (
-          workspaceId: number,
-          threshold?: number
-        ) => void;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const setGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'setResponseAnalysisGuardRunning')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'setResponseAnalysisGuardRunning')
       .mockImplementation(() => undefined);
     const trackGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'trackResponseAnalysisGuardUntilComplete')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'trackResponseAnalysisGuardUntilComplete')
       .mockImplementation(() => undefined);
 
     analysisFacade().setResponseAnalysisGuardActive(true);
@@ -267,16 +256,10 @@ describe('CodingManagementManualComponent', () => {
   it('should not clear the response-analysis guard on destroy when it is not owned by this component', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        setResponseAnalysisGuardRunning: (
-          workspaceId: number,
-          isRunning: boolean
-        ) => void;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const setGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'setResponseAnalysisGuardRunning')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'setResponseAnalysisGuardRunning')
       .mockImplementation(() => undefined);
 
     fixture.destroy();
@@ -288,20 +271,13 @@ describe('CodingManagementManualComponent', () => {
     jest.useFakeTimers();
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        getResponseAnalysis: jest.Mock;
-        setResponseAnalysisGuardRunning: (
-          workspaceId: number,
-          isRunning: boolean
-        ) => void;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const setGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'setResponseAnalysisGuardRunning')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'setResponseAnalysisGuardRunning')
       .mockImplementation(() => undefined);
     const getResponseAnalysisSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'getResponseAnalysis')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'getResponseAnalysis')
       .mockReturnValueOnce(throwError(() => new Error('temporary polling error')))
       .mockReturnValueOnce(of({
         emptyResponses: { total: 0, totalUncoded: 0, items: [] },
@@ -335,16 +311,6 @@ describe('CodingManagementManualComponent', () => {
       hasLoadedPlanningDataBundle: boolean;
       isPlanningDataBundleLoadPending: boolean;
       planningDataBundleCacheGeneration: number | null;
-      testPersonCodingService: {
-        beginManualCodingPlanningSnapshot(): number;
-        saveManualCodingPlanningSnapshot: jest.Mock;
-        getResponseAnalysis: jest.Mock;
-        getVariableCoverageOverview: jest.Mock;
-        setResponseAnalysisGuardRunning: (
-          workspaceId: number,
-          isRunning: boolean
-        ) => void;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     component.selectedManualTabIndex.set(1);
@@ -353,15 +319,15 @@ describe('CodingManagementManualComponent', () => {
     let responseAnalysisUnsubscribed = false;
     const saveSnapshotSpy = jest
       .spyOn(
-        componentInternals.testPersonCodingService,
+        TestBed.inject(TestPersonCodingService),
         'saveManualCodingPlanningSnapshot'
       )
       .mockImplementation();
     jest
-      .spyOn(componentInternals.testPersonCodingService, 'setResponseAnalysisGuardRunning')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'setResponseAnalysisGuardRunning')
       .mockImplementation(() => undefined);
     jest
-      .spyOn(componentInternals.testPersonCodingService, 'getResponseAnalysis')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'getResponseAnalysis')
       .mockReturnValue(new Observable(() => (
         () => {
           responseAnalysisUnsubscribed = true;
@@ -369,7 +335,7 @@ describe('CodingManagementManualComponent', () => {
       )));
 
     const variableCoverage = new Subject<never>();
-    jest.spyOn(componentInternals.testPersonCodingService, 'getVariableCoverageOverview').mockReturnValue(variableCoverage);
+    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getVariableCoverageOverview').mockReturnValue(variableCoverage);
     statisticsFacade().loadVariableCoverageOverview();
     expect(variableCoverage.observed).toBe(true);
     component.loadResponseAnalysis();
@@ -392,17 +358,13 @@ describe('CodingManagementManualComponent', () => {
       hasLoadedPlanningDataBundle: boolean;
       isPlanningDataBundleLoadPending: boolean;
       planningDataBundleCacheGeneration: number | null;
-      testPersonCodingService: {
-        beginManualCodingPlanningSnapshot(): number;
-        saveManualCodingPlanningSnapshot: jest.Mock;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     planningFacade().markPlanningDataAvailable();
     planningFacade().beginPlanningDataRefresh();
     const saveSnapshotSpy = jest
       .spyOn(
-        componentInternals.testPersonCodingService,
+        TestBed.inject(TestPersonCodingService),
         'saveManualCodingPlanningSnapshot'
       )
       .mockImplementation();
@@ -419,24 +381,14 @@ describe('CodingManagementManualComponent', () => {
   it('should hand off the response-analysis guard when leaving the preparation flow while analysis is calculating', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        setResponseAnalysisGuardRunning: (
-          workspaceId: number,
-          isRunning: boolean
-        ) => void;
-        trackResponseAnalysisGuardUntilComplete: (
-          workspaceId: number,
-          threshold?: number
-        ) => void;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     component.selectedManualTabIndex.set(0);
     const setGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'setResponseAnalysisGuardRunning')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'setResponseAnalysisGuardRunning')
       .mockImplementation(() => undefined);
     const trackGuardSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'trackResponseAnalysisGuardUntilComplete')
+      .spyOn(TestBed.inject(TestPersonCodingService), 'trackResponseAnalysisGuardUntilComplete')
       .mockImplementation(() => undefined);
 
     analysisFacade().setResponseAnalysisGuardActive(true);
@@ -522,12 +474,9 @@ describe('CodingManagementManualComponent', () => {
   it('keeps response matching option changes local until aggregation is started', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
     };
     const appService = componentInternals.appService;
-    const testPersonCodingService = componentInternals.testPersonCodingService;
+    const testPersonCodingService = TestBed.inject(TestPersonCodingService);
     const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
@@ -558,15 +507,12 @@ describe('CodingManagementManualComponent', () => {
     try {
       const componentInternals = component as unknown as {
         appService: { selectedWorkspaceId: number };
-        testPersonCodingService: {
-          saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-        };
         refreshAggregationDependentViews: (
           includeResponseAnalysis?: boolean
         ) => void;
       };
       const appService = componentInternals.appService;
-      const testPersonCodingService = componentInternals.testPersonCodingService;
+      const testPersonCodingService = TestBed.inject(TestPersonCodingService);
 
       appService.selectedWorkspaceId = 5;
       settingsFacade().updateThreshold(2);
@@ -822,15 +768,12 @@ describe('CodingManagementManualComponent', () => {
   it('starts aggregation once with selected response matching options', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
       refreshAggregationDependentViews: (
         includeResponseAnalysis?: boolean
       ) => void;
     };
     const appService = componentInternals.appService;
-    const testPersonCodingService = componentInternals.testPersonCodingService;
+    const testPersonCodingService = TestBed.inject(TestPersonCodingService);
     const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
@@ -893,12 +836,9 @@ describe('CodingManagementManualComponent', () => {
   it('rolls response matching flags back when starting aggregation fails', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
     };
     const appService = componentInternals.appService;
-    const testPersonCodingService = componentInternals.testPersonCodingService;
+    const testPersonCodingService = TestBed.inject(TestPersonCodingService);
     const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
@@ -929,15 +869,12 @@ describe('CodingManagementManualComponent', () => {
   it('allows retrying aggregation start after a failed save', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
       refreshAggregationDependentViews: (
         includeResponseAnalysis?: boolean
       ) => void;
     };
     const appService = componentInternals.appService;
-    const testPersonCodingService = componentInternals.testPersonCodingService;
+    const testPersonCodingService = TestBed.inject(TestPersonCodingService);
     const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
@@ -1114,12 +1051,7 @@ describe('CodingManagementManualComponent', () => {
     ]);
 
     expect(component.hasCompletedJobsReadyForApply()).toBe(true);
-    expect(component.getCompletionActionTitle()).toContain('1 abgeschlossene');
-    expect(
-      component.getCodingJobResultSummary(
-        component.completedJobsReadyForApply()[0]
-      )
-    ).toBe('5/5 Ergebnisse kodiert');
+    expect(component.completedJobsReadyForApply()[0]).toMatchObject({ codedUnits: 5, totalUnits: 5 });
   });
 
   it('should hide completed job apply actions without study-manager permission', () => {
@@ -1140,13 +1072,13 @@ describe('CodingManagementManualComponent', () => {
       canApplyResults: signal(false)
     } as unknown as ReturnType<CodingManagementManualComponent['productiveCodingJobsComponent']>);
 
-    expect(component.canShowCompletedJobApplyActions()).toBe(false);
+    expect(component.canApplyCompletedJobResults()).toBe(false);
 
     jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue({
       canApplyResults: signal(true)
     } as unknown as ReturnType<CodingManagementManualComponent['productiveCodingJobsComponent']>);
 
-    expect(component.canShowCompletedJobApplyActions()).toBe(true);
+    expect(component.canApplyCompletedJobResults()).toBe(true);
   });
 
   it('should explain bulk apply keeps coding issue reviews open', () => {
@@ -1257,7 +1189,6 @@ describe('CodingManagementManualComponent', () => {
     expect(component.completedJobsReadyForApply().map(job => job.id)).toEqual([1, 2]);
     expect(component.completedJobsReadyForApply()[0].hasIssues).toBe(true);
     expect(component.completedJobsBlockedForReview().map(job => job.id)).toEqual([1]);
-    expect(component.getCompletionActionTitle()).toContain('1 mit offenen Hinweisen');
   });
 
   it('should use parent apply permission when the coding jobs table is not rendered', () => {
@@ -1277,10 +1208,10 @@ describe('CodingManagementManualComponent', () => {
     jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue(undefined);
 
     component.canApplyManualCodingResults.set(false);
-    expect(component.canShowCompletedJobApplyActions()).toBe(false);
+    expect(component.canApplyCompletedJobResults()).toBe(false);
 
     component.canApplyManualCodingResults.set(true);
-    expect(component.canShowCompletedJobApplyActions()).toBe(true);
+    expect(component.canApplyCompletedJobResults()).toBe(true);
   });
 
   it('should hide the completion tab without study-manager permission', () => {
@@ -1978,55 +1909,12 @@ describe('CodingManagementManualComponent', () => {
     );
   });
 
-  it('should refresh coding freshness after applying coding results', () => {
-    const componentInternals = component as unknown as {
-      refreshAfterApplyingCodingResults(): void;
-      refreshAllStatistics(): void;
-      loadResponseAnalysis(): void;
-      refreshCodingJobsAfterDataChange(reloadScope: string): void;
-      appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        notifyTestResultsChanged: jest.Mock;
-      };
-    };
-    componentInternals.appService.selectedWorkspaceId = 5;
-    const notifyTestResultsChangedSpy = jest
-      .spyOn(componentInternals.testPersonCodingService, 'notifyTestResultsChanged')
-      .mockImplementation();
-    const loadCodingFreshnessSpy = jest
-      .spyOn(fixture.debugElement.injector.get(ManualCodingRefreshWorkflowFacade), 'loadCodingFreshness')
-      .mockImplementation();
-    const refreshAllStatisticsSpy = jest
-      .spyOn(componentInternals, 'refreshAllStatistics')
-      .mockImplementation();
-    const refreshCodingJobsAfterDataChangeSpy = jest
-      .spyOn(componentInternals, 'refreshCodingJobsAfterDataChange')
-      .mockImplementation();
-    const loadResponseAnalysisSpy = jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
-      .mockImplementation();
-
-    componentInternals.refreshAfterApplyingCodingResults();
-
-    expect(notifyTestResultsChangedSpy).toHaveBeenCalledWith({
-      workspaceId: 5,
-      statisticsVersion: 'v2'
-    });
-    expect(refreshAllStatisticsSpy).toHaveBeenCalled();
-    expect(loadResponseAnalysisSpy).toHaveBeenCalled();
-    expect(loadCodingFreshnessSpy).toHaveBeenCalled();
-    expect(refreshCodingJobsAfterDataChangeSpy).toHaveBeenCalledWith('productive');
-  });
-
   it('should load bundled planning data once when planning is first opened', () => {
     component.selectedManualTabIndex.set(1);
     jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
     const componentInternals = component as unknown as {
       hasLoadedPlanningDataBundle: boolean;
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        getManualCodingPlanningSnapshot(workspaceId: number): unknown;
-      };
       loadManualTabData(tab: 'planning'): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
@@ -2062,7 +1950,7 @@ describe('CodingManagementManualComponent', () => {
     expect(manualFreshnessDecisionSpy).toHaveBeenCalledTimes(1);
     expect(loadCodingFreshnessSpy).toHaveBeenCalledTimes(1);
     expect(loadResponseAnalysisSpy).toHaveBeenCalledTimes(1);
-    expect(componentInternals.testPersonCodingService
+    expect(TestBed.inject(TestPersonCodingService)
       .getManualCodingPlanningSnapshot(5)).not.toBeNull();
     expect(component.shouldRenderManualTabData('planning')).toBe(true);
     expect(component.shouldShowManualRefreshButton()).toBe(true);
@@ -2113,17 +2001,13 @@ describe('CodingManagementManualComponent', () => {
       responseAnalysisError: WritableSignal<string | null>;
       isPlanningDataBundleLoadPending: boolean;
       planningDataBundleCacheGeneration: number | null;
-      testPersonCodingService: {
-        beginManualCodingPlanningSnapshot(): number;
-        saveManualCodingPlanningSnapshot: jest.Mock;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     analysisFacade().restoreAnalysis(component.responseAnalysis(), 'Analyse fehlgeschlagen');
     planningFacade().beginPlanningDataRefresh();
     const saveSnapshotSpy = jest
       .spyOn(
-        componentInternals.testPersonCodingService,
+        TestBed.inject(TestPersonCodingService),
         'saveManualCodingPlanningSnapshot'
       )
       .mockImplementation();
@@ -2140,16 +2024,12 @@ describe('CodingManagementManualComponent', () => {
       planningDataBundleLoadFailed: boolean;
       isPlanningDataBundleLoadPending: boolean;
       planningDataBundleCacheGeneration: number | null;
-      testPersonCodingService: {
-        beginManualCodingPlanningSnapshot(): number;
-        saveManualCodingPlanningSnapshot: jest.Mock;
-      };
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     planningFacade().beginPlanningDataRefresh();
     const saveSnapshotSpy = jest
       .spyOn(
-        componentInternals.testPersonCodingService,
+        TestBed.inject(TestPersonCodingService),
         'saveManualCodingPlanningSnapshot'
       )
       .mockImplementation();
@@ -2165,15 +2045,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       hasLoadedPlanningDataBundle: boolean;
       appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        beginManualCodingPlanningSnapshot(): number;
-        saveManualCodingPlanningSnapshot(
-          workspaceId: number,
-          snapshot: ManualCodingPlanningSnapshot,
-          cacheGeneration: number
-        ): void;
-      };
-      invalidateCodingStatusCache(): void;
       loadManualTabData(tab: 'preparation' | 'planning'): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
@@ -2199,9 +2070,9 @@ describe('CodingManagementManualComponent', () => {
       analysisTimestamp: '2026-07-30T12:00:00.000Z',
       isCalculating: false
     };
-    const cacheGeneration = componentInternals.testPersonCodingService
+    const cacheGeneration = TestBed.inject(TestPersonCodingService)
       .beginManualCodingPlanningSnapshot();
-    componentInternals.testPersonCodingService.saveManualCodingPlanningSnapshot(
+    TestBed.inject(TestPersonCodingService).saveManualCodingPlanningSnapshot(
       5,
       {
         responseAnalysis,
@@ -2242,7 +2113,7 @@ describe('CodingManagementManualComponent', () => {
       'Planungsdaten aktualisieren'
     );
 
-    restoredComponentInternals.invalidateCodingStatusCache();
+    fixture.debugElement.injector.get(ManualCodingRefreshWorkflowFacade).afterDefinitionsChanged();
 
     expect(restoredComponentInternals.hasLoadedPlanningDataBundle).toBe(false);
     component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf('planning'));

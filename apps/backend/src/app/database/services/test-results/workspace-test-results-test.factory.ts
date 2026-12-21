@@ -2,6 +2,7 @@ import {
   DataSource,
   Repository
 } from 'typeorm';
+import { TestResultsNameSearchService } from './test-results-name-search.service';
 import { CacheService } from '../../../cache/cache.service';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
@@ -69,9 +70,10 @@ export function createWorkspaceTestResultsFixture(personsRepository: Repository<
   const mutation = new TestResultsMutationService(connection, journalService, codingValidationService, responseManagementService, cache, deletionQuery, codingFreshnessService);
   const search = new TestResultsSearchService(responseRepository, connection, codingListService, workspaceExclusionService);
   const exporter = new TestResultsExportService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletLogRepository, sessionRepository, unitLogRepository, chunkRepository, connection, workspaceExclusionService, anomalies);
-  const facade = new WorkspaceTestResultsService(anomalies, cache, query, responses, frequencies, filterOptions, replay, mutation, search, exporter);
+  const names = new TestResultsNameSearchService(unitRepository, bookletRepository, unitTagService, workspaceExclusionService);
+  const facade = new WorkspaceTestResultsService(anomalies, cache, query, responses, frequencies, filterOptions, replay, mutation, search, names, exporter);
   return {
-    anomalies, cache, query, responses, frequencies, filterOptions, replay, deletionQuery, mutation, search, exporter, facade
+    anomalies, cache, query, responses, frequencies, filterOptions, replay, deletionQuery, mutation, search, names, exporter, facade
   };
 }
 

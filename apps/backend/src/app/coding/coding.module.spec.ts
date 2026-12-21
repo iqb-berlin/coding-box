@@ -8,6 +8,13 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import {
   DataSource, EntityManager, getMetadataArgsStorage
 } from 'typeorm';
+import { WorkspaceTestResultsModule } from '../workspace/workspace-test-results.module';
+import { TestResultsNameSearchService } from '../database/services/test-results/test-results-name-search.service';
+import { CodingExportModule } from './coding-export.module';
+import { CodingListModule } from './coding-list.module';
+import { CodingListService } from '../database/services/coding/coding-list.service';
+import { CodingListQueryService } from '../database/services/coding/coding-list-query.service';
+import { UnitTagService } from '../database/services/workspace/unit-tag.service';
 import { TestResultsAnomaliesService } from '../database/services/test-results/test-results-anomalies.service';
 import { TestResultsCacheService } from '../database/services/test-results/test-results-cache.service';
 import { TestResultsQueryService } from '../database/services/test-results/test-results-query.service';
@@ -164,6 +171,14 @@ async function createApplication(): Promise<TestingModule> {
 }
 
 describe('CodingModule', () => {
+  it('keeps implementation providers private to their feature modules', () => {
+    const exported = (feature: typeof CodingModule) => Reflect.getMetadata(MODULE_METADATA.EXPORTS, feature);
+    expect(exported(CodingExportModule)).toEqual([CodingExportService]);
+    expect(exported(CodingListModule)).toContain(CodingListService);
+    expect(exported(CodingListModule)).not.toContain(CodingListQueryService);
+    expect(exported(WorkspaceTestResultsModule)).toEqual([WorkspaceTestResultsService, UnitTagService]);
+  });
+
   it('exports CodingAggregationPeerService for importing modules', () => {
     const exportedProviders = Reflect.getMetadata(
       MODULE_METADATA.EXPORTS,
@@ -208,7 +223,10 @@ describe('CodingModule', () => {
       for (const controller of [module.get(WorkspaceCodingAnalysisController), module.get(WorkspaceTestResultsResponseController)]) {
         expect((controller as unknown as { workspaceSettings: WorkspaceSettingsService }).workspaceSettings).toBe(settings);
       }
-      const exportFacade = module.get(CodingExportService);
+      const exportFacade = module.select(CodingExportModule).get(CodingExportService, { strict: true });
+      const names = module.select(WorkspaceTestResultsModule).get(TestResultsNameSearchService, { strict: true });
+      expect(Reflect.get(module.get(WorkspaceTestResultsService), 'names')).toBe(names);
+      expect(module.select(CodingListModule).get(CodingListService, { strict: true })).toBe(module.get(CodingListService));
       for (const [field, provider] of [
         ['downloads', CodingExportDownloadService], ['aggregated', CodingAggregatedExportService],
         ['byCoder', CodingCoderExportService], ['byVariable', CodingVariableExportService],

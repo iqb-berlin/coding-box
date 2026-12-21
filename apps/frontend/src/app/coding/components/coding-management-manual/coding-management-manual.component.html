@@ -7,7 +7,7 @@
     (selectedIndexChange)="onManualTabChanged($event)"
   >
     @for (tab of visibleManualCodingTabs; track tab) {
-      <mat-tab [label]="getManualTabLabel(tab)"></mat-tab>
+      <mat-tab [label]="('manual-tabs.' + tab) | translate"></mat-tab>
     }
   </mat-tab-group>
 

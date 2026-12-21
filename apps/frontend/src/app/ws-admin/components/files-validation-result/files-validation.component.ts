@@ -1,11 +1,12 @@
 import {
-  ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal, computed
+  ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal
 } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
-  firstValueFrom, from, Observable, of, Subject, timer
+  firstValueFrom, of, timer
 } from 'rxjs';
 import {
+  exhaustMap,
   filter,
   finalize,
   switchMap,
@@ -13,7 +14,6 @@ import {
   takeUntil,
   tap
 } from 'rxjs/operators';
-import { MetadataResolver } from '@iqb/metadata-resolver';
 import {
   MAT_DIALOG_DATA,
   MatDialog,
@@ -33,16 +33,14 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ProgressComponent } from '../../../shared/components/progress/progress.component';
+import { ValidationResourceDialogsService } from './validation-resource-dialogs.service';
+import { TestTakerSelectionService } from './test-taker-selection.service';
 import { applyTestletExclusion } from './testlet-exclusion-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
 import { WorkspaceService } from '../../../workspace/services/workspace.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
-import { BookletInfoDialogComponent } from '../booklet-info-dialog/booklet-info-dialog.component';
-import { UnitInfoDialogComponent } from '../unit-info-dialog/unit-info-dialog.component';
-import { SchemeEditorDialogComponent } from '../../../coding/components/scheme-editor-dialog/scheme-editor-dialog.component';
-import { UnitDefinitionPlayerDialogComponent } from '../unit-definition-player-dialog/unit-definition-player-dialog.component';
 import {
   DuplicateTestTaker,
   FileValidationResultDto,
@@ -50,13 +48,10 @@ import {
   ReplayCompatibilityWarning,
   UnusedTestFile
 } from '../../../../../../../api-dto/files/file-validation-result.dto';
-import { ContentDialogComponent } from '../../../shared/dialogs/content-dialog/content-dialog.component';
 import {
   AffectedUnitsDialogComponent,
   AffectedUnitsDialogResult
 } from './affected-units-dialog.component';
-import { MetadataDialogComponent } from '../../../shared/dialogs/metadata-dialog/metadata-dialog.component';
-import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { BookletInfoDto } from '../../../../../../../api-dto/booklet-info/booklet-info.dto';
 import { ValidationService } from '../../../shared/services/validation/validation.service';
 import { ValidationTaskDto } from '../../../models/validation-task.dto';
@@ -92,6 +87,7 @@ const VALIDATION_REFRESH_POLL_INTERVAL_MS = 300;
     MatProgressSpinnerModule,
     ProgressComponent
   ],
+  providers: [TestTakerSelectionService, ValidationResourceDialogsService],
   styleUrls: ['./files-validation.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
@@ -116,7 +112,9 @@ export class FilesValidationDialogComponent implements OnInit {
 
   readonly expandedFilesLists = signal<Map<string, ExpandedFilesLists>>(new Map());
 
-  protected readonly filteredTestTakers = signal<FilteredTestTaker[]>([]);
+  private readonly resources = inject(ValidationResourceDialogsService);
+  readonly testTakers = inject(TestTakerSelectionService);
+  private readonly testTakersBusy$ = toObservable(this.testTakers.busy);
   protected readonly duplicateTestTakers = signal<DuplicateTestTaker[]>([]);
   readonly unusedTestFiles = signal<UnusedTestFile[]>([]);
   protected readonly geogebra = signal<GeoGebraValidationResult | undefined>(undefined);
@@ -126,27 +124,12 @@ export class FilesValidationDialogComponent implements OnInit {
   protected readonly unitFileCards = UNIT_FILE_CARDS;
   protected readonly validationResults = signal<FilesValidationView[]>([]);
 
-  readonly selection = new SelectionModel<FilteredTestTaker>(true, []);
-  private readonly selectionChanges = toSignal(this.selection.changed, { initialValue: null });
-
-  // Read the selected collection lazily, once per render rather than once per batch item.
-  protected readonly selectedTestTakerCount = computed(() => {
-    this.selectionChanges();
-    return this.selection.selected.length;
-  });
-
   readonly duplicateSelection = signal(new Map<string, string>()); // Maps login to selected testTaker file
 
   unusedFilesSelection = new SelectionModel<UnusedTestFile>(true, []);
   protected readonly allUnusedFilesSelected = signal(false);
   protected readonly isDeletingUnusedFiles = signal(false);
 
-  protected readonly modeGroups = signal<{
-    mode: string;
-    count: number;
-  }[]>([]);
-
-  protected readonly allSelected = signal(false);
   protected readonly isResolvingDuplicates = signal(false);
 
   readonly ignoredUnits = signal(new Set<string>());
@@ -169,11 +152,6 @@ export class FilesValidationDialogComponent implements OnInit {
   private validationService = inject(ValidationService);
   private translate = inject(TranslateService);
 
-  protected readonly isExcluding = signal(false);
-  protected readonly excludingProgress = signal(0);
-
-  protected readonly isConsidering = signal(false);
-  protected readonly consideringProgress = signal(0);
   protected readonly isRefreshingValidation = signal(false);
   protected readonly refreshValidationProgress = signal(0);
   protected readonly refreshValidationProgressMessage = signal('');
@@ -242,34 +220,20 @@ export class FilesValidationDialogComponent implements OnInit {
     this.duplicateSelection.set(next);
   }
 
-  private updateModeGroups(): void {
-    const modeMap = new Map<string, number>();
-    this.filteredTestTakers()
-      .filter(item => this.isKnownTestTaker(item))
-      .forEach(item => {
-        const count = modeMap.get(item.mode) || 0;
-        modeMap.set(item.mode, count + 1);
-      });
-    this.modeGroups.set(Array.from(modeMap.entries()).map(([mode, count]) => ({ mode, count })));
-  }
-
   private applyValidationResultData(resultDto: FileValidationResultDto): void {
     const filteredResults = (resultDto.validationResults || []).filter(v => !!v?.testTaker) as FilesValidation[];
     this.data.validationResults = filteredResults;
-    this.filteredTestTakers.set(resultDto.filteredTestTakers || []);
+    this.testTakers.refresh(resultDto.filteredTestTakers || []);
     this.duplicateTestTakers.set(resultDto.duplicateTestTakers || []);
     this.unusedTestFiles.set(resultDto.unusedTestFiles || []);
     this.geogebra.set(resultDto.geogebra);
     this.replayCompatibilityWarnings.set(resultDto.replayCompatibilityWarnings || []);
 
-    this.selection.clear();
-    this.allSelected.set(false);
     this.unusedFilesSelection.clear();
     this.allUnusedFilesSelected.set(false);
     this.resetDuplicateSelection();
 
     this.resetExpandedFilesLists(filteredResults);
-    this.updateModeGroups();
     this.rebuildValidationResults();
   }
 
@@ -283,7 +247,14 @@ export class FilesValidationDialogComponent implements OnInit {
     this.refreshValidationProgress.set(0);
     this.refreshValidationProgressMessage.set(this.uiTranslate('ui-text.files-validation.checking-changes'));
 
-    this.validationService.createValidationTask(workspaceId, 'testFiles').pipe(
+    // Finish any selection or save started before the refresh. Check the live
+    // signal because the observable may replay the previous state.
+    const waitingForSave = !!this.testTakers.saving();
+    const ready = this.testTakers.busy() ?
+      this.testTakersBusy$.pipe(filter(() => !this.testTakers.busy()), take(1)) :
+      of(false);
+    ready.pipe(
+      switchMap(() => this.validationService.createValidationTask(workspaceId, 'testFiles')),
       switchMap(task => this.waitForValidationTask(workspaceId, task)),
       switchMap(task => {
         if (task.status === 'failed') {
@@ -294,18 +265,21 @@ export class FilesValidationDialogComponent implements OnInit {
 
         return this.validationService.getValidationResults(workspaceId, task.id);
       }),
+      takeUntil(this.dialogRef.beforeClosed()),
+      takeUntilDestroyed(this.destroyRef),
       finalize(() => {
         this.isRefreshingValidation.set(false);
       })
-    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    ).subscribe({
       next: response => {
         if (typeof response === 'boolean') {
           this.snackBar.open(this.uiTranslate('ui-text.files-validation.refresh-unavailable'), 'OK', { duration: 3000 });
           return;
         }
 
+        const saveIncomplete = waitingForSave && this.testTakers.selectedCount() > 0;
         this.applyValidationResultData(response as FileValidationResultDto);
-        if (successMessage) {
+        if (successMessage && !saveIncomplete) {
           this.snackBar.open(successMessage, 'OK', { duration: 2500 });
         }
       },
@@ -325,7 +299,7 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     return timer(0, VALIDATION_REFRESH_POLL_INTERVAL_MS).pipe(
-      switchMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
+      exhaustMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
       tap(nextTask => this.updateRefreshValidationProgress(nextTask)),
       filter(nextTask => nextTask.status !== 'pending' && nextTask.status !== 'processing'),
       take(1)
@@ -393,10 +367,6 @@ export class FilesValidationDialogComponent implements OnInit {
       });
   }
 
-  private isKnownTestTaker(item: FilteredTestTaker): boolean {
-    return item.consider === true || item.consider === false;
-  }
-
   protected openAffectedUnitsDialog(title: string, units: string[], onSelect: (unitId: string) => void): void {
     if (!units || units.length === 0) {
       return;
@@ -422,18 +392,6 @@ export class FilesValidationDialogComponent implements OnInit {
     });
   }
 
-  get knownFilteredTestTakers(): FilteredTestTaker[] {
-    return this.filteredTestTakers().filter(item => this.isKnownTestTaker(item));
-  }
-
-  get knownFilteredCount(): number {
-    return this.knownFilteredTestTakers.length;
-  }
-
-  protected readonly filteredTotalCount = computed<number>(() => this.filteredTestTakers().length);
-
-  protected readonly filteredExcludedCount = computed<number>(() => this.filteredTestTakers().filter(item => item.consider === false).length);
-
   constructor() {
     if (this.data) {
       if (this.data.validationResults) {
@@ -442,8 +400,7 @@ export class FilesValidationDialogComponent implements OnInit {
       }
 
       if (this.data.filteredTestTakers) {
-        this.filteredTestTakers.set(this.data.filteredTestTakers);
-        this.updateModeGroups();
+        this.testTakers.replace(this.data.filteredTestTakers);
       }
 
       if (this.data.duplicateTestTakers) {
@@ -905,286 +862,6 @@ export class FilesValidationDialogComponent implements OnInit {
       });
   }
 
-  protected toggleSelection(testTaker: FilteredTestTaker): void {
-    if (!this.isKnownTestTaker(testTaker)) {
-      return;
-    }
-    this.selection.toggle(testTaker);
-    this.checkIfAllSelected();
-  }
-
-  protected toggleAllSelection(): void {
-    if (this.allSelected()) {
-      this.selection.clear();
-      this.allSelected.set(false);
-    } else {
-      const selectable = this.knownFilteredTestTakers;
-      if (selectable.length > 1000) {
-        // For very large datasets, use batch processing
-        const batchSize = 500;
-        const totalItems = selectable.length;
-
-        const processBatch = (startIndex: number) => {
-          const endIndex = Math.min(startIndex + batchSize, totalItems);
-
-          for (let i = startIndex; i < endIndex; i++) {
-            this.selection.select(selectable[i]);
-          }
-
-          if (endIndex < totalItems) {
-            setTimeout(() => processBatch(endIndex), 0);
-          }
-        };
-
-        processBatch(0);
-      } else {
-        // For smaller datasets, select all at once
-        this.selection.select(...selectable);
-      }
-
-      this.allSelected.set(true);
-    }
-  }
-
-  protected toggleModeSelection(mode: string): void {
-    const testTakersWithMode = this.filteredTestTakers().filter(item => item.mode === mode && this.isKnownTestTaker(item));
-
-    if (testTakersWithMode.length === 0) {
-      return;
-    }
-
-    const allModeSelected = testTakersWithMode.every(item => this.selection.isSelected(item));
-
-    if (testTakersWithMode.length > 500) {
-      const batchSize = 200;
-      const totalItems = testTakersWithMode.length;
-
-      const processBatch = (startIndex: number) => {
-        const endIndex = Math.min(startIndex + batchSize, totalItems);
-
-        for (let i = startIndex; i < endIndex; i++) {
-          if (allModeSelected) {
-            this.selection.deselect(testTakersWithMode[i]);
-          } else {
-            this.selection.select(testTakersWithMode[i]);
-          }
-        }
-
-        if (endIndex < totalItems) {
-          setTimeout(() => processBatch(endIndex), 0);
-        } else {
-          // When all batches are processed, check if all items are selected
-          this.checkIfAllSelected();
-        }
-      };
-
-      // Start batch processing
-      processBatch(0);
-    } else {
-      // For smaller datasets, process all at once
-      if (allModeSelected) {
-        // Deselect all test takers with this mode
-        testTakersWithMode.forEach(item => this.selection.deselect(item));
-      } else {
-        // Select all test takers with this mode
-        this.selection.select(...testTakersWithMode);
-      }
-
-      this.checkIfAllSelected();
-    }
-  }
-
-  checkIfAllSelected(): void {
-    this.allSelected.set(this.knownFilteredCount > 0 &&
-    this.selection.selected.length === this.knownFilteredCount);
-  }
-
-  protected isModeSelected(mode: string): boolean {
-    this.selectionChanges();
-    return this.filteredTestTakers()
-      .filter(item => item.mode === mode && this.isKnownTestTaker(item))
-      .every(item => this.selection.isSelected(item));
-  }
-
-  protected isTestTakerSelected(testTaker: FilteredTestTaker): boolean {
-    this.selectionChanges();
-    return this.selection.isSelected(testTaker);
-  }
-
-  protected markTestTakersAsConsidered(): void {
-    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isConsidering()) {
-      return;
-    }
-
-    this.isConsidering.set(true);
-    this.consideringProgress.set(0);
-
-    if (this.selection.selected.length > 500) {
-      const batchSize = 500;
-      const selectedItems = [...this.selection.selected];
-      const totalItems = selectedItems.length;
-
-      const processBatch = (startIndex: number) => {
-        const endIndex = Math.min(startIndex + batchSize, totalItems);
-        const batchItems = selectedItems.slice(startIndex, endIndex);
-        const batchLogins = batchItems.map(item => item.login);
-
-        this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, batchLogins).pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: success => {
-              if (success) {
-                const loginSet = new Set(batchLogins);
-                this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
-                  ...item,
-                  consider: true
-                } : item)));
-
-                this.testResultService.invalidateCache(this.data.workspaceId!);
-
-                this.consideringProgress.set(Math.round((endIndex / totalItems) * 100));
-
-                if (endIndex < totalItems) {
-                  setTimeout(() => processBatch(endIndex), 100);
-                } else {
-                  this.selection.clear();
-                  this.isConsidering.set(false);
-                  this.consideringProgress.set(0);
-                }
-              } else {
-                this.isConsidering.set(false);
-                this.consideringProgress.set(0);
-              }
-            },
-            error: () => {
-              this.isConsidering.set(false);
-              this.consideringProgress.set(0);
-            }
-          });
-      };
-
-      processBatch(0);
-    } else {
-      const logins = this.selection.selected.map(item => item.login);
-      this.consideringProgress.set(50);
-
-      this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, logins).pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: success => {
-            if (success) {
-              const loginSet = new Set(logins);
-              this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
-                ...item,
-                consider: true
-              } : item)));
-              this.selection.clear();
-
-              this.testResultService.invalidateCache(this.data.workspaceId!);
-            }
-            this.isConsidering.set(false);
-            this.consideringProgress.set(0);
-          },
-          error: () => {
-            this.isConsidering.set(false);
-            this.consideringProgress.set(0);
-          }
-        });
-    }
-  }
-
-  protected markTestTakersAsExcluded(): void {
-    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isExcluding()) {
-      return;
-    }
-
-    this.isExcluding.set(true);
-    this.excludingProgress.set(0);
-
-    if (this.selection.selected.length > 500) {
-      // Process in batches of 500 items
-      const batchSize = 500;
-      const selectedItems = [...this.selection.selected];
-      const totalItems = selectedItems.length;
-
-      const processBatch = (startIndex: number) => {
-        const endIndex = Math.min(startIndex + batchSize, totalItems);
-        const batchItems = selectedItems.slice(startIndex, endIndex);
-
-        const batchLogins = batchItems.map(item => item.login);
-
-        // Call service to mark this batch as excluded
-        this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, batchLogins).pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: success => {
-              if (success) {
-                const loginSet = new Set(batchLogins);
-                this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
-                  ...item,
-                  consider: false
-                } : item)));
-
-                this.testResultService.invalidateCache(this.data.workspaceId!);
-
-                // Update progress
-                // Update progress
-                this.excludingProgress.set(Math.round((endIndex / totalItems) * 100));
-
-                // If more batches remain, process the next batch
-                if (endIndex < totalItems) {
-                  // Update progress before processing next batch
-                  setTimeout(() => processBatch(endIndex), 100);
-                } else {
-                  // All batches processed
-                  this.selection.clear();
-                  this.isExcluding.set(false);
-                  this.excludingProgress.set(0);
-                }
-              } else {
-                this.isExcluding.set(false);
-                this.excludingProgress.set(0);
-              }
-            },
-            error: () => {
-              this.isExcluding.set(false);
-              this.excludingProgress.set(0);
-            }
-          });
-      };
-
-      // Start batch processing
-      processBatch(0);
-    } else {
-      // For smaller datasets, process all at once
-      const logins = this.selection.selected.map(item => item.login);
-
-      // For smaller datasets, show 50% progress immediately and 100% when done
-      // For smaller datasets, show 50% progress immediately and 100% when done
-      this.excludingProgress.set(50);
-
-      // Call service to mark these test takers as excluded
-      this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, logins).pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: success => {
-            if (success) {
-              const loginSet = new Set(logins);
-              this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
-                ...item,
-                consider: false
-              } : item)));
-              this.selection.clear();
-
-              this.testResultService.invalidateCache(this.data.workspaceId!);
-            }
-            this.isExcluding.set(false);
-            this.excludingProgress.set(0);
-          },
-          error: () => {
-            this.isExcluding.set(false);
-            this.excludingProgress.set(0);
-          }
-        });
-    }
-  }
-
   toggleFilesList(testTaker: string, section: keyof ExpandedFilesLists): void {
     this.expandedFilesLists.update(current => {
       const sections = current.get(testTaker);
@@ -1204,327 +881,32 @@ export class FilesValidationDialogComponent implements OnInit {
     return `${item.testTaker}-${item.login}-${item.mode}`;
   }
 
-  openBookletInfo(bookletId: string): void {
-    if (!this.data.workspaceId || !bookletId) {
-      return;
-    }
-
-    const normalizedBookletId = bookletId.toUpperCase();
-
-    const loadingSnackBar = this.snackBar.open(
-      this.uiTranslate('test-results-table.loading-booklet'),
-      '',
-      { duration: 3000 }
-    );
-
-    this.fileService.getBookletInfo(
-      this.data.workspaceId,
-      normalizedBookletId
-    ).pipe(
-      takeUntil(this.dialogRef.beforeClosed()),
-      takeUntilDestroyed(this.destroyRef),
-      finalize(() => loadingSnackBar.dismiss())
-    ).subscribe({
-      next: (bookletInfo: unknown) => {
-        loadingSnackBar.dismiss();
-
-        this.dialog.open(BookletInfoDialogComponent, {
-          width: 'min(96vw, 1400px)',
-          maxWidth: '96vw',
-          height: '92vh',
-          maxHeight: '92vh',
-          data: {
-            bookletInfo,
-            bookletId: normalizedBookletId,
-            isTestletIgnored: (testletId: string) => this.isTestletIgnored(normalizedBookletId, testletId),
-            toggleTestletIgnore: (testletId: string) => this.toggleTestletIgnore(normalizedBookletId, testletId)
-          }
-        });
-      },
-      error: () => {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(
-          this.uiTranslate('test-results-table.booklet-error'),
-          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
-          { duration: 3000 }
-        );
-      }
+  openBookletInfo(id: string): void {
+    if (!this.data.workspaceId || !id) return;
+    const bookletId = id.toUpperCase();
+    this.resources.booklet(this.data.workspaceId, bookletId, {
+      isTestletIgnored: testlet => this.isTestletIgnored(bookletId, testlet),
+      toggleTestletIgnore: testlet => this.toggleTestletIgnore(bookletId, testlet)
     });
   }
 
-  openUnitInfo(unitId: string): void {
-    if (!this.data.workspaceId || !unitId) {
-      return;
-    }
-
-    const loadingSnackBar = this.snackBar.open(
-      this.uiTranslate('test-results-table.loading-unit'),
-      '',
-      { duration: 3000 }
-    );
-
-    this.fileService.getUnitInfo(
-      this.data.workspaceId,
-      unitId
-    ).pipe(
-      takeUntil(this.dialogRef.beforeClosed()),
-      takeUntilDestroyed(this.destroyRef),
-      finalize(() => loadingSnackBar.dismiss())
-    ).subscribe({
-      next: (unitInfo: unknown) => {
-        loadingSnackBar.dismiss();
-
-        this.dialog.open(UnitInfoDialogComponent, {
-          width: 'min(96vw, 1400px)',
-          maxWidth: '96vw',
-          height: '92vh',
-          maxHeight: '92vh',
-          data: {
-            unitInfo,
-            unitId
-          }
-        });
-      },
-      error: () => {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(
-          this.uiTranslate('test-results-table.unit-error'),
-          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
-          { duration: 3000 }
-        );
-      }
-    });
+  openUnitInfo(id: string): void {
+    if (this.data.workspaceId && id) this.resources.unit(this.data.workspaceId, id);
   }
 
-  openSchemeFile(schemeId: string): void {
-    if (!this.data.workspaceId || !schemeId) {
-      return;
-    }
-
-    const loadingSnackBar = this.snackBar.open(
-      this.uiTranslate('ui-text.files-validation.loading-resource'),
-      '',
-      { duration: 3000 }
-    );
-
-    this.fileService.getCodingSchemeFile(
-      this.data.workspaceId,
-      schemeId
-    ).pipe(
-      takeUntil(this.dialogRef.beforeClosed()),
-      takeUntilDestroyed(this.destroyRef),
-      finalize(() => loadingSnackBar.dismiss())
-    ).subscribe({
-      next: (fileDownload: { base64Data: string; filename: string } | null) => {
-        loadingSnackBar.dismiss();
-
-        if (!fileDownload) {
-          this.snackBar.open(
-            this.uiTranslate('ui-text.files-validation.resource-missing'),
-            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
-            { duration: 3000 }
-          );
-          return;
-        }
-
-        const decodedContent = base64ToUtf8(fileDownload.base64Data);
-
-        this.dialog.open(SchemeEditorDialogComponent, {
-          width: '100vw',
-          height: '90vh',
-          data: {
-            workspaceId: this.data.workspaceId,
-            fileId: fileDownload.filename || schemeId,
-            fileName: fileDownload.filename || schemeId,
-            content: decodedContent
-          }
-        });
-      },
-      error: () => {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(
-          this.uiTranslate('ui-text.files-validation.resource-load-failed'),
-          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
-          { duration: 3000 }
-        );
-      }
-    });
+  openSchemeFile(id: string): void {
+    if (this.data.workspaceId && id) this.resources.scheme(this.data.workspaceId, id);
   }
 
-  protected openDefinitionFile(definitionRef: string): void {
-    if (!this.data.workspaceId || !definitionRef) {
-      return;
-    }
-
-    const upperRef = definitionRef.toUpperCase();
-    const unitId = upperRef.endsWith('.VOUD') ? upperRef.slice(0, -5) : upperRef;
-
-    this.dialog.open(UnitDefinitionPlayerDialogComponent, {
-      width: '1200px',
-      height: '80vh',
-      data: {
-        workspaceId: this.data.workspaceId!,
-        unitId
-      }
-    });
+  protected openDefinitionFile(ref: string): void {
+    if (this.data.workspaceId && ref) this.resources.definition(this.data.workspaceId, ref);
   }
 
-  showTestTakerXml(testTakerId: string): void {
-    if (!this.data.workspaceId || !testTakerId) {
-      return;
-    }
-
-    this.fileService.getTestTakerContentXml(this.data.workspaceId, testTakerId)
-      .pipe(takeUntil(this.dialogRef.beforeClosed()), takeUntilDestroyed(this.destroyRef))
-      .subscribe((xmlContent: string | null) => {
-        if (xmlContent) {
-          this.dialog.open(ContentDialogComponent, {
-            width: '80%',
-            data: {
-              title: this.uiTranslate('ui-text.files-validation.test-taker-xml-title', { testTakerId: testTakerId }),
-              content: xmlContent,
-              isXml: true
-            }
-          });
-        } else {
-          this.snackBar.open(
-            this.uiTranslate('ui-text.files-validation.test-taker-xml-missing', { testTakerId: testTakerId }),
-            this.uiTranslate('deferred-view.close'),
-            { duration: 3000 }
-          );
-        }
-      });
+  showTestTakerXml(id: string): void {
+    if (this.data.workspaceId && id) this.resources.xml(this.data.workspaceId, id);
   }
 
   async openMetadataFile(filename: string): Promise<void> {
-    if (!this.data.workspaceId || !filename) {
-      return;
-    }
-
-    const workspaceId = this.data.workspaceId;
-    const loadingSnackBar = this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.loading-metadata'), '', { duration: 3000 });
-    const canceled$ = new Subject<void>();
-    let canceled = false;
-    const cancel = () => {
-      canceled = true;
-      canceled$.next();
-      loadingSnackBar.dismiss();
-    };
-    const closingSubscription = this.dialogRef.beforeClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(cancel);
-    const unregisterDestroy = this.destroyRef.onDestroy(cancel);
-    const waitFor = <T>(source: Observable<T>) => firstValueFrom(
-      source.pipe(takeUntil(canceled$)), { defaultValue: undefined }
-    );
-
-    try {
-      // 1. Find file ID
-      const filesList = await waitFor(
-        this.fileService.getFilesList(
-          workspaceId,
-          1,
-          20,
-          'Resource',
-          undefined,
-          filename
-        )
-      );
-
-      if (canceled || !filesList) return;
-
-      // eslint-disable-next-line no-console
-      console.log('Metadata file search:', {
-        searchedFor: filename,
-        found: filesList.data.length,
-        results: filesList.data.map(f => f.filename)
-      });
-
-      let fileEntry = filesList.data.find(f => f.filename === filename);
-
-      if (!fileEntry && filesList.data.length > 0) {
-        fileEntry = filesList.data.find(f => f.filename.toLowerCase() === filename.toLowerCase());
-      }
-
-      if (!fileEntry) {
-        // Fallback: if we have exactly one result and it contains the filename (e.g. funny path issues), log it
-        if (filesList.data.length === 1) {
-          // eslint-disable-next-line no-console
-          console.warn('Exact match failed, but found 1 file:', filesList.data[0].filename);
-        }
-
-        loadingSnackBar.dismiss();
-        this.snackBar.open(this.uiTranslate('ui-text.files-validation.file-not-found', { filename: filename }), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
-        return;
-      }
-
-      // 2. Download file content
-      const fileDownload = await waitFor(
-        this.fileService.downloadFile(workspaceId, fileEntry.id)
-      );
-
-      if (canceled) return;
-      if (!fileDownload) {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(this.uiTranslate('ui-text.files-validation.file-load-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
-        return;
-      }
-
-      // 3. Parse content
-      const decodedContent = base64ToUtf8(fileDownload.base64Data);
-
-      const vomdData = JSON.parse(decodedContent);
-
-      // 4. Resolve profiles
-      const unitProfile = vomdData.profiles?.[0];
-      if (!unitProfile) {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.no-profiles'), this.uiTranslate('deferred-view.close'), { duration: 5000 });
-        return;
-      }
-
-      const resolver = new MetadataResolver();
-      const unitProfileUrl = unitProfile.profileId;
-      const unitProfileWithVocabs = await waitFor(from(resolver.loadProfileWithVocabularies(unitProfileUrl)));
-      if (canceled || !unitProfileWithVocabs) return;
-
-      let itemProfileData = null;
-      const firstItem = vomdData.items?.[0];
-      const itemProfile = firstItem?.profiles?.[0];
-
-      if (itemProfile) {
-        const itemProfileUrl = itemProfile.profileId;
-        const itemProfileWithVocabs = await waitFor(from(resolver.loadProfileWithVocabularies(itemProfileUrl)));
-        if (canceled || !itemProfileWithVocabs) return;
-        itemProfileData = itemProfileWithVocabs.profile;
-      }
-
-      loadingSnackBar.dismiss();
-
-      // 5. Open dialog
-      this.dialog.open(MetadataDialogComponent, {
-        width: '1200px',
-        maxWidth: '95vw',
-        maxHeight: '95vh',
-        data: {
-          title: filename,
-          profileData: unitProfileWithVocabs.profile,
-          itemProfileData: itemProfileData,
-          metadataValues: vomdData,
-          resolver: resolver,
-          language: 'de',
-          mode: 'readonly'
-        }
-      });
-    } catch (error) {
-      if (canceled) return;
-      // eslint-disable-next-line no-console
-      console.error('Error opening metadata file:', error);
-      loadingSnackBar.dismiss();
-      this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.metadata-open-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
-    } finally {
-      closingSubscription.unsubscribe();
-      unregisterDestroy();
-      canceled$.complete();
-      loadingSnackBar.dismiss();
-    }
+    if (this.data.workspaceId && filename) await this.resources.metadata(this.data.workspaceId, filename);
   }
 }

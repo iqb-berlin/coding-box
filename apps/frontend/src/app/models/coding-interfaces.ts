@@ -180,43 +180,4 @@ export interface CodingJobItem {
   replayUrl: string;
 }
 
-export interface SearchBookletItem {
-  bookletId: number;
-  bookletName: string;
-  personId: number;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  units: {
-    unitId: number;
-    unitName: string;
-    unitAlias: string | null;
-  }[];
-}
-
-export interface SearchUnitItem {
-  unitId: number;
-  unitName: string;
-  unitAlias: string | null;
-  bookletId: number;
-  bookletName: string;
-  personId: number;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  tags: {
-    id: number;
-    unitId: number;
-    tag: string;
-    color?: string;
-    createdAt: Date;
-  }[];
-  responses: {
-    variableId: string;
-    value: string;
-    status: string;
-    code?: number;
-    score?: number;
-    codedStatus?: string;
-  }[];
-}
+export type { SearchBookletItem, SearchUnitItem } from '../../../../../api-dto/test-results/name-search.dto';

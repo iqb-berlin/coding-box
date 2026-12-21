@@ -7,6 +7,7 @@ import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
+import { createExclusionMatcher } from '../workspace/workspace-exclusion-query.util';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
 import { CoderExportOptions, CoderJobRawRow, CoderExportJob } from './coding-export.types';
 import { createStreamingWorkbookTarget, getStreamingWorkbookBuffer } from './coding-export.util';
@@ -21,6 +22,35 @@ interface CoderBatch {
   batchIds: number[];
   manualCodingVariableSet: Set<string> | null;
   outputCommentsInsteadOfCodes: boolean;
+}
+
+interface Variable {
+  unitName: string;
+  variableId: string;
+  bookletName: string;
+}
+
+type PersonCells = Map<string, Variable & { value: string | number }>;
+
+function variableKey({ unitName, variableId }: Variable): string {
+  return JSON.stringify([unitName, variableId]);
+}
+
+function includedVariable(variable: Variable, manual: Set<string> | null) {
+  return variable.unitName && variable.variableId &&
+    (!manual || manual.has(toManualCodingVariablePairKey(variable.unitName, variable.variableId)));
+}
+
+function setCell(
+  people: Map<number, PersonCells>, source: Variable & { pId: string | number }, value: string | number
+) {
+  const pid = Number(source.pId);
+  const cells: PersonCells = people.get(pid) ?? new Map();
+  const { unitName, variableId, bookletName } = source;
+  cells.set(variableKey(source), {
+    unitName, variableId, bookletName, value
+  });
+  people.set(pid, cells);
 }
 
 @Injectable()
@@ -55,7 +85,7 @@ export class CodingCoderExportService {
       buildCoderNameMapping(Array.from(allCoderNames), usePseudoCoders) :
       null;
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const isExcluded = await this.query.getExclusionChecker(workspaceId);
+    const isExcluded = createExclusionMatcher(exclusions);
     let manualCodingVariableSet: Set<string> | null = null;
     if (excludeAutoCoded) {
       manualCodingVariableSet = await this.query.getManualCodingVariableSet(
@@ -87,9 +117,10 @@ export class CodingCoderExportService {
 
       const baseHeaders = ['Test Person Login', 'Test Person Code', 'Test Person Group'];
       if (includeReplayUrl) baseHeaders.push('Replay URL');
-      const headers = [...baseHeaders, ...variableColumns.map(col => col.header)];
-
-      worksheet.columns = headers.map(h => ({ header: h, key: h, width: h === 'Replay URL' ? 60 : 15 }));
+      worksheet.columns = [
+        ...baseHeaders.map(header => ({ header, key: header, width: header === 'Replay URL' ? 60 : 15 })),
+        ...variableColumns.map(({ header, key }) => ({ header, key, width: 15 }))
+      ];
       const headerRow = worksheet.getRow(1);
       headerRow.font = { bold: true };
       headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E0E0' } };
@@ -108,8 +139,8 @@ export class CodingCoderExportService {
           await this.coderData(request, jobIds);
 
         for (const p of batch) {
-          const pid = parseInt(p.id, 10);
-          const pData = personDataMap.get(pid) || {};
+          const pData = personDataMap.get(Number(p.id));
+          if (!pData) continue;
           const row = await this.personRow(p, pData, variableColumns, options);
           if (!row) continue;
           worksheet.addRow(row).commit();
@@ -123,23 +154,21 @@ export class CodingCoderExportService {
   }
 
   private async personRow(
-    p: { login: string; code: string; group?: string }, pData: Record<string, unknown>,
+    p: { login: string; code: string; group?: string }, pData: PersonCells,
     variableColumns: { header: string; key: string }[], options: CoderExportOptions
   ) {
-    if (!variableColumns.some(column => pData[column.key] !== undefined)) return null;
+    const first = variableColumns.find(column => pData.has(column.key));
+    if (!first) return null;
     const row: Record<string, unknown> = {
       'Test Person Login': p.login,
       'Test Person Code': p.code,
       'Test Person Group': p.group || ''
     };
     if (options.includeReplayUrl) {
-      const firstVar = variableColumns.find(v => pData[`_metadata_${v.key}`]);
-      if (firstVar) {
-        const meta = pData[`_metadata_${firstVar.key}`] as { bookletName: string; unitName: string; variableId: string };
-        await this.replay.addReplayUrl(row, options, { ...p, bookletName: meta.bookletName }, meta);
-      }
+      const { unitName, variableId, bookletName } = pData.get(first.key)!;
+      await this.replay.addReplayUrl(row, options, { ...p, bookletName }, { unitName, variableId });
     }
-    for (const column of variableColumns) row[column.header] = pData[column.key] ?? '';
+    for (const column of variableColumns) row[column.key] = pData.get(column.key)?.value ?? '';
     return row;
   }
 
@@ -166,7 +195,9 @@ export class CodingCoderExportService {
       .addSelect('cj.training_id', 'trainingId')
       .addSelect('user.id', 'userId')
       .addSelect('user.username', 'username')
-      .where('cj.workspace_id = :workspaceId', { workspaceId });
+      .where('cj.workspace_id = :workspaceId', { workspaceId })
+      .orderBy('cj.id', 'ASC')
+      .addOrderBy('user.id', 'ASC');
 
     this.query.applyJobFilters(
       codingJobsQuery,
@@ -250,22 +281,16 @@ export class CodingCoderExportService {
       unitNameExpression: 'cju.unit_name',
       bookletNameExpression: 'cju.booklet_name'
     });
-    const visibleVariablePairs = (await variablePairsQuery.getRawMany())
-      .filter(item => (
-        (!manualCodingVariableSet || manualCodingVariableSet.has(toManualCodingVariablePairKey(item.unitName, item.variableId))) &&
-        !isExcluded(item.bookletName || '', item.unitName)
-      ));
-    const uniqueVariablePairs = Array.from(
-      new Map(visibleVariablePairs.map(item => [`${item.unitName}|${item.variableId}`, item])).values()
-    );
+    const visibleVariablePairs = (await variablePairsQuery.getRawMany<Variable>())
+      .filter(item => includedVariable(item, manualCodingVariableSet) && !isExcluded(item.bookletName, item.unitName));
+    const unique = new Map(visibleVariablePairs.map(item => [variableKey(item), item]));
 
-    return uniqueVariablePairs
-      .map(item => ({
-        unitName: item.unitName,
-        variableId: item.variableId,
-        key: JSON.stringify([item.unitName, item.variableId]),
-        header: `${item.unitName} | ${item.variableId}`
-      }))
+    return Array.from(unique, ([key, item]) => ({
+      unitName: item.unitName,
+      variableId: item.variableId,
+      key,
+      header: `${item.unitName} | ${item.variableId}`
+    }))
       .sort((a, b) => {
         const unitCmp = a.unitName.localeCompare(b.unitName);
         if (unitCmp !== 0) return unitCmp;
@@ -285,7 +310,8 @@ export class CodingCoderExportService {
       .addSelect('MAX(person.group)', 'group')
       .where('cju.coding_job_id IN (:...jobIds)', { jobIds })
       .groupBy('person.id')
-      .orderBy('MAX(person.login)', 'ASC');
+      .orderBy('MAX(person.login)', 'ASC')
+      .addOrderBy('person.id', 'ASC');
     applyResolvedExclusionsToQuery(personResults, exclusions, {
       unitNameExpression: 'cju.unit_name',
       bookletNameExpression: 'cju.booklet_name'
@@ -297,7 +323,7 @@ export class CodingCoderExportService {
     const {
       batchIds, workspaceId, exclusions, manualCodingVariableSet, outputCommentsInsteadOfCodes
     } = request;
-    const personDataMap = new Map<number, Record<string, unknown>>();
+    const personDataMap = new Map<number, PersonCells>();
     const trainingIdsForJobs = Array.from(
       new Set(
         jobs
@@ -345,28 +371,9 @@ export class CodingCoderExportService {
       const discussion = managerDiscussionMap.get(`${trainingId}|${responseId}`);
       if (!discussion?.managerUsername || discussion.managerUsername !== coderName) continue;
 
-      const pid = parseInt(managerCase.pId, 10);
-      if (!personDataMap.has(pid)) {
-        personDataMap.set(pid, {});
-      }
-
-      if (!managerCase.unitName || !managerCase.variableId) {
-        continue;
-      }
-
-      if (manualCodingVariableSet && !manualCodingVariableSet.has(toManualCodingVariablePairKey(managerCase.unitName, managerCase.variableId))) {
-        continue;
-      }
-
-      const pData = personDataMap.get(pid)!;
-      const variableKey = JSON.stringify([managerCase.unitName, managerCase.variableId]);
-      const mappedCode = mapCodeForExport(discussion.code);
-      pData[variableKey] = outputCommentsInsteadOfCodes ? discussion.notes || '' : mappedCode ?? '';
-      pData[`_metadata_${variableKey}`] = {
-        unitName: managerCase.unitName,
-        variableId: managerCase.variableId,
-        bookletName: managerCase.bookletName
-      };
+      if (!includedVariable(managerCase, manualCodingVariableSet)) continue;
+      setCell(personDataMap, managerCase, outputCommentsInsteadOfCodes ?
+        discussion.notes || '' : mapCodeForExport(discussion.code) ?? '');
     }
     return personDataMap;
   }
@@ -375,7 +382,7 @@ export class CodingCoderExportService {
     const {
       batchIds, workspaceId, exclusions, manualCodingVariableSet, outputCommentsInsteadOfCodes
     } = request;
-    const personDataMap = new Map<number, Record<string, unknown>>();
+    const personDataMap = new Map<number, PersonCells>();
     const responses = await this.responseRepository.createQueryBuilder('resp')
       .innerJoin('resp.unit', 'unit')
       .innerJoin('unit.booklet', 'booklet')
@@ -403,11 +410,11 @@ export class CodingCoderExportService {
     const responseRows = await responses.getRawMany();
 
     for (const resp of responseRows) {
-      const pid = parseInt(resp.pId, 10);
-      if (!personDataMap.has(pid)) {
-        personDataMap.set(pid, {});
+      if (!includedVariable(resp, manualCodingVariableSet)) continue;
+      if (outputCommentsInsteadOfCodes) {
+        setCell(personDataMap, resp, resp.notes || '');
+        continue;
       }
-      const pData = personDataMap.get(pid)!;
       const rawCode = getCurrentManualCoding(resp, {
         code: resp.cju_code
       }).code;
@@ -418,21 +425,7 @@ export class CodingCoderExportService {
         this.formatting.toIntegerOrNull(resp.missingsProfileId)
       );
 
-      if (!resp.unitName || !resp.variableId) {
-        continue;
-      }
-
-      if (manualCodingVariableSet && !manualCodingVariableSet.has(toManualCodingVariablePairKey(resp.unitName, resp.variableId))) {
-        continue;
-      }
-
-      const variableKey = JSON.stringify([resp.unitName, resp.variableId]);
-      pData[variableKey] = outputCommentsInsteadOfCodes ? resp.notes || '' : mapped.code ?? '';
-      pData[`_metadata_${variableKey}`] = {
-        unitName: resp.unitName,
-        variableId: resp.variableId,
-        bookletName: resp.bookletName
-      };
+      setCell(personDataMap, resp, mapped.code ?? '');
     }
     return personDataMap;
   }

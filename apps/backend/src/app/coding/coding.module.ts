@@ -1,20 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CodingExportModule } from './coding-export.module';
+import { CodingListModule } from './coding-list.module';
 import { CodingCompletenessService } from '../database/services/coding/coding-completeness.service';
 import { ManualCodingCasesService } from '../database/services/coding/manual-coding-cases.service';
 import { CodingFreshnessModule } from './coding-freshness.module';
-import { CodingExportQueryService } from '../database/services/coding/coding-export-query.service';
-import { CodingExportFormattingService } from '../database/services/coding/coding-export-formatting.service';
-import { CodingExportReplayService } from '../database/services/coding/coding-export-replay.service';
-import { CodingExportDownloadService } from '../database/services/coding/coding-export-download.service';
-import { CodingAggregatedExportService } from '../database/services/coding/coding-aggregated-export.service';
-import { CodingAggregatedRowsExportService } from '../database/services/coding/coding-aggregated-rows-export.service';
-import { CodingAggregatedColumnsExportService } from '../database/services/coding/coding-aggregated-columns-export.service';
-import { CodingCoderExportService } from '../database/services/coding/coding-coder-export.service';
-import { CodingVariableExportService } from '../database/services/coding/coding-variable-export.service';
-import { CodingCompactExportService } from '../database/services/coding/coding-compact-export.service';
-import { CodingDetailedExportService } from '../database/services/coding/coding-detailed-export.service';
-import { CodingTimingReportExportService } from '../database/services/coding/coding-timing-report-export.service';
 import { CoderTrainingDisplayService } from '../database/services/coding/coder-training-display.service';
 import { CoderTrainingSamplingService } from '../database/services/coding/coder-training-sampling.service';
 import { CoderTrainingSelectionService } from '../database/services/coding/coder-training-selection.service';
@@ -60,16 +50,9 @@ import { ChunkEntity } from '../database/entities/chunk.entity';
 import { CodingAggregationPeerService } from '../database/services/coding/coding-aggregation-peer.service';
 
 import { CodingJobService } from '../database/services/coding/coding-job.service';
-import { CodingListService } from '../database/services/coding/coding-list.service';
-import { CodingFileCacheService } from '../database/services/coding/coding-file-cache.service';
-import { CodingResponseFilterService } from '../database/services/coding/coding-response-filter.service';
-import { CodingItemBuilderService } from '../database/services/coding/coding-item-builder.service';
-import { CodingListQueryService } from '../database/services/coding/coding-list-query.service';
-import { CodingListStreamService } from '../database/services/coding/coding-list-stream.service';
 import { CodingStatisticsService } from '../database/services/coding/coding-statistics.service';
 import { CodingResultsService } from '../database/services/coding/coding-results.service';
 import { EmptyResponseSelectionService } from '../database/services/coding/empty-response-selection.service';
-import { CodingExportService } from '../database/services/coding/coding-export.service';
 import { CodingProcessService } from '../database/services/coding/coding-process.service';
 import { AutocoderBatchDataService } from '../database/services/coding/autocoder-batch-data.service';
 import { AutocoderEngineService } from '../database/services/coding/autocoder-engine.service';
@@ -77,10 +60,8 @@ import { AutocoderDerivedService } from '../database/services/coding/autocoder-d
 import { AutocoderSchemeService } from '../database/services/coding/autocoder-scheme.service';
 import { AutocoderResponseService } from '../database/services/coding/autocoder-response.service';
 
-import { CodingReplayAnchorService } from '../database/services/coding/coding-replay-anchor.service';
 import { CoderTrainingService } from '../database/services/coding/coder-training.service';
 import { CoderTrainingResultsApplyService } from '../database/services/coding/coder-training-results-apply.service';
-import { MissingsProfilesService } from '../database/services/coding/missings-profiles.service';
 import { ExternalCodingImportService } from '../database/services/coding/external-coding-import.service';
 import { CodingValidationService } from '../database/services/coding/coding-validation.service';
 import { CodingAnalysisService } from '../database/services/coding/coding-analysis.service';
@@ -107,6 +88,8 @@ import { UserModule } from '../user/user.module';
 
 @Module({
   imports: [
+    CodingExportModule,
+    CodingListModule,
     TypeOrmModule.forFeature([
       CodingJob,
       CodingJobCoder,
@@ -137,18 +120,6 @@ import { UserModule } from '../user/user.module';
     UserModule
   ],
   providers: [
-    CodingExportQueryService,
-    CodingExportFormattingService,
-    CodingExportReplayService,
-    CodingExportDownloadService,
-    CodingAggregatedExportService,
-    CodingAggregatedRowsExportService,
-    CodingAggregatedColumnsExportService,
-    CodingCoderExportService,
-    CodingVariableExportService,
-    CodingCompactExportService,
-    CodingDetailedExportService,
-    CodingTimingReportExportService,
     CoderTrainingDisplayService,
     CoderTrainingSamplingService,
     CoderTrainingSelectionService,
@@ -175,26 +146,17 @@ import { UserModule } from '../user/user.module';
     CodingJobService,
     JobDefinitionService,
     CodingStatisticsService,
-    MissingsProfilesService,
-    CodingFileCacheService,
-    CodingResponseFilterService,
-    CodingItemBuilderService,
-    CodingListQueryService,
-    CodingListStreamService,
-    CodingListService,
     CoderTrainingService,
     CoderTrainingResultsApplyService,
     ExternalCodingImportService,
     EmptyResponseSelectionService,
     CodingResultsService,
-    CodingExportService,
     AutocoderBatchDataService,
     AutocoderEngineService,
     AutocoderDerivedService,
     AutocoderSchemeService,
     AutocoderResponseService,
     CodingProcessService,
-    CodingReplayAnchorService,
     CodingCompletenessService,
     ManualCodingCasesService,
     CodingValidationService,
@@ -218,6 +180,8 @@ import { UserModule } from '../user/user.module';
     }
   ],
   exports: [
+    CodingExportModule,
+    CodingListModule,
     CodingFreshnessModule,
     CodingProgressService,
     WorkspaceDataModule,
@@ -226,21 +190,12 @@ import { UserModule } from '../user/user.module';
     CodingJobService,
     JobDefinitionService,
     CodingStatisticsService,
-    MissingsProfilesService,
-    CodingFileCacheService,
-    CodingResponseFilterService,
-    CodingItemBuilderService,
-    CodingListQueryService,
-    CodingListStreamService,
-    CodingListService,
     CoderTrainingService,
     CoderTrainingResultsApplyService,
     ExternalCodingImportService,
     EmptyResponseSelectionService,
     CodingResultsService,
-    CodingExportService,
     CodingProcessService,
-    CodingReplayAnchorService,
     CodingValidationService,
     CodingAnalysisService,
     AutoCodingRunGuardService,

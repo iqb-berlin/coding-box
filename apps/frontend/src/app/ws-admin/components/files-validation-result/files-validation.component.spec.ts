@@ -5,7 +5,9 @@ import { TranslateModule } from '@ngx-translate/core';
 import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { provideHttpClient } from '@angular/common/http';
-import { of, Subject } from 'rxjs';
+import {
+  delay, of, ReplaySubject, Subject
+} from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { FilesValidation } from './files-validation-view-model';
 import { FilesValidationDialogComponent } from './files-validation.component';
@@ -14,6 +16,8 @@ import { environment } from '../../../../environments/environment';
 import { WorkspaceService } from '../../../workspace/services/workspace.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
+import { ValidationService } from '../../../shared/services/validation/validation.service';
+import { ValidationTaskDto } from '../../../models/validation-task.dto';
 import { BookletInfoDto } from '../../../../../../../api-dto/booklet-info/booklet-info.dto';
 import {
   DuplicateTestTaker, FileValidationResultDto, UnusedTestFile
@@ -120,6 +124,160 @@ describe('FilesValidationComponent', () => {
     fixture = TestBed.createComponent(FilesValidationDialogComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  describe('booklet changes during TestTaker updates', () => {
+    const ignoreBookletDuringSecondBatch = () => {
+      const second = new Subject<boolean>();
+      const rows = Array.from({ length: 1001 }, (_, index) => ({
+        testTaker: 'T', login: String(index), mode: 'M', consider: true
+      }));
+      const validation = TestBed.inject(ValidationService);
+      const create = jest.spyOn(validation, 'createValidationTask')
+        .mockReturnValue(of({ id: 42, status: 'completed' } as ValidationTaskDto));
+      const results = jest.spyOn(validation, 'getValidationResults').mockReturnValue(of({}));
+      const update = workspaceService.markTestTakersAsExcluded;
+      update.mockReturnValueOnce(of(true)).mockReturnValueOnce(second).mockReturnValue(of(true));
+      component.data.workspaceId = 5;
+      component.testTakers.replace(rows);
+      component.testTakers.toggleGroup();
+      jest.runAllTimers();
+      component.testTakers.save(5, 'exclude');
+      jest.runAllTimers();
+      expect(update).toHaveBeenCalledTimes(2);
+      (component as unknown as { toggleBookletIgnore: (id: string) => void }).toggleBookletIgnore('BOOK');
+      expect(workspaceService.saveWorkspaceSettings).toHaveBeenCalledTimes(1);
+      expect(create).not.toHaveBeenCalled();
+      return {
+        create, results, update, second, rows
+      };
+    };
+
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it('refreshes only after the final batch is confirmed', () => {
+      const {
+        create, results, update, second, rows
+      } = ignoreBookletDuringSecondBatch();
+      results.mockReturnValue(of({ filteredTestTakers: rows.map(row => ({ ...row, consider: false })) }));
+      second.next(true);
+      TestBed.tick();
+      expect(create).not.toHaveBeenCalled();
+      jest.runAllTimers();
+      TestBed.tick();
+      expect(update).toHaveBeenLastCalledWith(5, ['1000']);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(results).toHaveBeenCalledWith(5, 42);
+      expect(component.testTakers.excludedCount()).toBe(1001);
+      expect(component.testTakers.selectedCount()).toBe(0);
+    });
+
+    it('keeps only unconfirmed rows available for retry after a failed batch and refresh', () => {
+      const {
+        results, second, update, rows
+      } = ignoreBookletDuringSecondBatch();
+      const refreshed = rows.map((row, i) => ({ ...row, consider: i >= 500 }));
+      results.mockReturnValue(of({ filteredTestTakers: refreshed }));
+      second.next(false);
+      TestBed.tick();
+      expect(component.testTakers.rows()).toBe(refreshed);
+      expect(component.testTakers.selectedCount()).toBe(501);
+      expect(component.testTakers.excludedCount()).toBe(500);
+      expect(TestBed.inject(MatSnackBar).open).toHaveBeenLastCalledWith(
+        expect.stringContaining('nicht vollständig gespeichert'), 'OK', expect.anything()
+      );
+      component.testTakers.save(5, 'exclude');
+      jest.runAllTimers();
+      expect(update.mock.calls.slice(2).flatMap(([, logins]) => logins)).toEqual(rows.slice(500).map(row => row.login));
+      expect(component.testTakers.selectedCount()).toBe(0);
+    });
+
+    it('allows retry after a failed batch even when a status request takes longer than the poll interval', () => {
+      const {
+        create, results, second, update, rows
+      } = ignoreBookletDuringSecondBatch();
+      create.mockReturnValue(of({ id: 42, status: 'pending' } as ValidationTaskDto));
+      jest.spyOn(TestBed.inject(ValidationService), 'getValidationTask').mockReturnValue(
+        of({ id: 42, status: 'completed' } as ValidationTaskDto).pipe(delay(400))
+      );
+      results.mockReturnValue(of({
+        filteredTestTakers: rows.map((row, i) => ({ ...row, consider: i >= 500 }))
+      }));
+      second.next(false);
+      TestBed.tick();
+      jest.advanceTimersByTime(3050);
+      fixture.detectChanges();
+
+      const retry = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.exclude-button')[1];
+      expect(retry.disabled).toBe(false);
+      expect(results).toHaveBeenCalledTimes(1);
+      retry.click();
+      jest.advanceTimersByTime(500);
+      expect(update.mock.calls.slice(2).flatMap(([, logins]) => logins)).toEqual(rows.slice(500).map(row => row.login));
+    });
+
+    it.each([
+      { target: 'mode', refreshFirst: true },
+      { target: 'all', refreshFirst: true },
+      { target: 'mode', refreshFirst: false },
+      { target: 'all', refreshFirst: false }
+    ])('finishes deselection of $target across a refresh (refresh first = $refreshFirst)', ({ target, refreshFirst }) => {
+      const rows = Array.from({ length: 1202 }, (_, index) => ({
+        testTaker: 'T', login: String(index), mode: index === 1201 ? 'other' : 'main', consider: true
+      }));
+      const validation = TestBed.inject(ValidationService);
+      const result = new ReplaySubject<FileValidationResultDto>(1);
+      jest.spyOn(validation, 'createValidationTask').mockReturnValue(of({ id: 42, status: 'completed' } as ValidationTaskDto));
+      const load = jest.spyOn(validation, 'getValidationResults').mockReturnValue(result);
+      const update = workspaceService.markTestTakersAsExcluded.mockReturnValue(of(true));
+      component.data.workspaceId = 5;
+      component.testTakers.replace(rows);
+      component.testTakers.toggleGroup();
+      jest.advanceTimersByTime(100);
+      fixture.detectChanges();
+      expect(component.testTakers.selectedCount()).toBe(1202);
+
+      const refresh = () => {
+        (component as unknown as { toggleBookletIgnore: (id: string) => void }).toggleBookletIgnore('BOOK');
+        fixture.detectChanges();
+      };
+      if (refreshFirst) refresh();
+      const dialog = fixture.nativeElement as HTMLElement;
+      const selector = target === 'mode' ? '.mode-group input' : '.select-all-row input';
+      const checkbox = () => dialog.querySelector<HTMLInputElement>(selector)!;
+      expect(checkbox().checked).toBe(true);
+      // A locked control can be used after refresh. An accepted click must finish in full.
+      const locked = checkbox().disabled;
+      if (!locked) checkbox().click();
+      if (!refreshFirst) refresh();
+      fixture.detectChanges();
+      result.next({ testTakersFound: true, validationResults: [], filteredTestTakers: rows.map(row => ({ ...row })) });
+      result.complete();
+      fixture.detectChanges();
+      if (locked) checkbox().click();
+      jest.advanceTimersByTime(100);
+      TestBed.tick();
+      fixture.detectChanges();
+
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(checkbox().checked).toBe(false);
+      dialog.querySelectorAll<HTMLButtonElement>('.exclude-button')[1].click();
+      jest.advanceTimersByTime(500);
+      const sent = update.mock.calls.flatMap(([, logins]) => logins);
+      expect(sent.length).toBe(target === 'mode' ? 1 : 0);
+      expect(sent).toEqual(target === 'mode' ? ['1201'] : []);
+    });
+
+    it('drops the queued refresh and remaining batches when the dialog closes', () => {
+      const { create, second, update } = ignoreBookletDuringSecondBatch();
+      closing.next();
+      second.next(true);
+      jest.runAllTimers();
+      TestBed.tick();
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   it('updates the summary after delayed exclusion settings without manual change detection', async () => {

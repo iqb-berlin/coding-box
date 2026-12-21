@@ -1,6 +1,9 @@
 import 'reflect-metadata';
 import { InjectionToken, Type } from '@nestjs/common';
 import { MODULE_METADATA, PARAMTYPES_METADATA, SELF_DECLARED_DEPS_METADATA } from '@nestjs/common/constants';
+import { WorkspaceTestResultsModule } from '../../../workspace/workspace-test-results.module';
+import { CodingExportModule } from '../../../coding/coding-export.module';
+import { CodingListModule } from '../../../coding/coding-list.module';
 import { CodingModule } from '../../../coding/coding.module';
 import { CodingFreshnessModule } from '../../../coding/coding-freshness.module';
 import { WorkspaceModule } from '../../../workspace/workspace.module';
@@ -21,7 +24,10 @@ function assertAcyclic<T>(nodes: T[], dependencies: (node: T) => T[], label: (no
 }
 
 describe('workspace and coding dependency direction', () => {
-  const modules = [WorkspaceModule, CodingModule, CodingFreshnessModule, WorkspaceDataModule];
+  const modules = [
+    WorkspaceModule, WorkspaceTestResultsModule, CodingModule, CodingExportModule,
+    CodingListModule, CodingFreshnessModule, WorkspaceDataModule
+  ];
 
   it('keeps workspace data below coding and workspace workflows in the module graph', () => {
     const imports = (module: Type<unknown>) => Reflect.getMetadata(MODULE_METADATA.IMPORTS, module) as Type<unknown>[];
@@ -34,6 +40,10 @@ describe('workspace and coding dependency direction', () => {
     expect(imports(CodingFreshnessModule)).not.toContain(WorkspaceModule);
     expect(imports(WorkspaceDataModule)).not.toContain(CodingModule);
     expect(imports(WorkspaceDataModule)).not.toContain(WorkspaceModule);
+    expect(imports(WorkspaceModule)).toContain(WorkspaceTestResultsModule);
+    expect(imports(WorkspaceTestResultsModule)).toContain(CodingModule);
+    expect(imports(CodingModule)).toContain(CodingExportModule);
+    expect(imports(CodingExportModule)).toContain(CodingListModule);
     assertAcyclic<Type<unknown>>(modules, imports, module => module.name);
   });
 

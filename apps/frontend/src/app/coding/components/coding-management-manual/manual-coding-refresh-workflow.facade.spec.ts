@@ -67,11 +67,11 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
       providers: [
         { provide: AppService, useValue: app },
         CodingBackgroundJobsService,
-        { provide: TestPersonCodingService, useValue: { invalidateCodingStatusCache: invalidate } },
+        { provide: TestPersonCodingService, useValue: { invalidateCodingStatusCache: invalidate, autoCodingCompleted$: new Subject<void>(), notifyTestResultsChanged: jest.fn() } },
         { provide: ManualCodingStatisticsFacade, useValue: statistics },
         { provide: ManualCodingPlanningFacade, useValue: planning },
         { provide: ManualCodingJobsRefreshFacade, useValue: { reload: reloadJobs, refreshAfterDataChange: refreshJobLists } },
-        { provide: ManualCodingExportScopeFacade, useValue: { loadJobDefinitionsForExport: loadExportDefinitions } }
+        { provide: ManualCodingExportScopeFacade, useValue: { loadJobDefinitionsForExport: loadExportDefinitions, loadCodersForExport: jest.fn() } }
       ]
     });
     fixture = TestBed.createComponent(RefreshHost);
@@ -102,6 +102,17 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
     app.selectedWorkspaceId = id;
     workspaceChanges.next(id);
   }
+
+  it('notifies the active workspace and refreshes the productive jobs after applying results', () => {
+    refresh.afterResultsApplied();
+    expect(TestBed.inject(TestPersonCodingService).notifyTestResultsChanged).toHaveBeenCalledWith({
+      workspaceId: 5, statisticsVersion: 'v2'
+    });
+    expect(statistics.loadCodingProgressOverview).toHaveBeenCalled();
+    expect(loadAnalysis).toHaveBeenCalled();
+    expect(statistics.loadCodingFreshness).toHaveBeenCalledWith(true);
+    expect(refreshJobLists).toHaveBeenCalledWith('productive');
+  });
 
   it('loads the existing statistics set and invalidates the planning snapshot', () => {
     refresh.refreshAllStatistics();

@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { TranslateModule } from '@ngx-translate/core';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { CodingJob } from '../../models/coding-job.model';
 import { AppliedResultsOverview, CodingProgressOverview } from '../../services/test-person-coding.service';
 import { ManualCodingCompletionFacade } from './manual-coding-completion.facade';
@@ -67,6 +68,7 @@ describe('Manual coding views without their coordinating component', () => {
       totalUnits: 4
     };
     const applying = signal(false);
+    const blocked = signal<CodingJob[]>([]);
     const applied = signal<AppliedResultsOverview>({
       totalIncompleteResponses: 4,
       appliedResponses: 0,
@@ -81,7 +83,7 @@ describe('Manual coding views without their coordinating component', () => {
       aggregatedDuplicateCases: 0
     });
     TestBed.configureTestingModule({
-      imports: [ManualCodingCompletionViewComponent, TranslateModule.forRoot()],
+      imports: [ManualCodingCompletionViewComponent, GermanTranslationsTestingModule],
       providers: [
         ManualCodingViewState,
         {
@@ -89,7 +91,7 @@ describe('Manual coding views without their coordinating component', () => {
           useValue: {
             appliedResultsOverview: applied,
             completedJobsReadyForApply: signal([job]),
-            completedJobsBlockedForReview: signal([]),
+            completedJobsBlockedForReview: blocked,
             isLoadingCompletedJobsReadyForApply: signal(false)
           }
         },
@@ -108,7 +110,7 @@ describe('Manual coding views without their coordinating component', () => {
             deriveErrorRemainingCases: signal(0),
             isCompletionComplete: signal(false),
             hasCompletedJobsReadyForApply: signal(true),
-            hasCompletedJobsBlockedForReview: signal(false),
+            hasCompletedJobsBlockedForReview: () => blocked().length > 0,
             hasExecutionOpenWork: signal(false)
           }
         }
@@ -121,6 +123,12 @@ describe('Manual coding views without their coordinating component', () => {
     fixture.componentInstance.jobApplyRequested.subscribe(applyJob);
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('button[mat-raised-button]')).toBeNull();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.completed-job-copy')?.textContent).toContain('4/4 Ergebnisse kodiert');
+    expect(element.querySelector('.completion-action-copy strong')?.textContent).toContain('1 abgeschlossene');
+    blocked.set([job]);
+    await fixture.whenStable();
+    expect(element.querySelector('.completion-action-copy strong')?.textContent).toContain('1 mit offenen Hinweisen');
     fixture.componentRef.setInput('canApplyCompletedJobResults', true);
     await fixture.whenStable();
     const allButton: HTMLButtonElement = fixture.nativeElement.querySelector('button[mat-raised-button]');

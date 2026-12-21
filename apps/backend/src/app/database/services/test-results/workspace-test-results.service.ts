@@ -6,6 +6,9 @@ import { Writable } from 'stream';
 import {
   QueryRunner
 } from 'typeorm';
+import { TestResultsNameSearchService } from './test-results-name-search.service';
+import type { BookletSearchResult, UnitSearchResult } from '../../../../../../../api-dto/test-results/name-search.dto';
+import type { BookletLogsForUnitResponse, UnitLogRow } from '../../../../../../../api-dto/test-results/test-result-logs.dto';
 import type { PersonBookletResult } from './person-results';
 import {
   TestResultsDeletePreviewDto,
@@ -46,6 +49,7 @@ export class WorkspaceTestResultsService {
     private readonly replay: TestResultsReplayService,
     private readonly mutation: TestResultsMutationService,
     private readonly search: TestResultsSearchService,
+    private readonly names: TestResultsNameSearchService,
     private readonly exporter: TestResultsExportService
   ) {}
 
@@ -158,48 +162,11 @@ export class WorkspaceTestResultsService {
     return this.filterOptions.findFlatResponseFilterOptions(workspaceId, options);
   }
 
-  async findUnitLogs(
-    workspaceId: number,
-    unitId: number
-  ): Promise<
-    { id: number; unitid: number; ts: string; key: string; parameter: string }[]
-  > {
+  async findUnitLogs(workspaceId: number, unitId: number): Promise<UnitLogRow[]> {
     return this.query.findUnitLogs(workspaceId, unitId);
   }
 
-  async findBookletLogsByUnitId(
-    workspaceId: number,
-    unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  async findBookletLogsByUnitId(workspaceId: number, unitId: number): Promise<BookletLogsForUnitResponse> {
     return this.query.findBookletLogsByUnitId(workspaceId, unitId);
   }
 
@@ -384,59 +351,16 @@ export class WorkspaceTestResultsService {
     workspaceId: number,
     unitName: string,
     options: { page?: number; limit?: number } = {}
-  ): Promise<{
-    data: {
-      unitId: number;
-      unitName: string;
-      unitAlias: string | null;
-      bookletId: number;
-      bookletName: string;
-      personId: number;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      tags: {
-        id: number;
-        unitId: number;
-        tag: string;
-        color?: string;
-        createdAt: Date;
-      }[];
-      responses: {
-        variableId: string;
-        value: string;
-        status: string;
-        code?: number | null;
-        score?: number | null;
-        codedStatus?: string;
-      }[];
-    }[];
-    total: number;
-  }> {
-    return this.query.findUnitsByName(workspaceId, unitName, options);
+  ): Promise<UnitSearchResult> {
+    return this.names.findUnitsByName(workspaceId, unitName, options);
   }
 
   async findBookletsByName(
     workspaceId: number,
     bookletName: string,
     options: { page?: number; limit?: number } = {}
-  ): Promise<{
-    data: {
-      bookletId: number;
-      bookletName: string;
-      personId: number;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      units: {
-        unitId: number;
-        unitName: string;
-        unitAlias: string | null;
-      }[];
-    }[];
-    total: number;
-  }> {
-    return this.query.findBookletsByName(workspaceId, bookletName, options);
+  ): Promise<BookletSearchResult> {
+    return this.names.findBookletsByName(workspaceId, bookletName, options);
   }
 
   async exportTestResults(
