@@ -482,6 +482,8 @@
     "no-email": "keine",
     "last-name": "Nachname",
     "first-name": "Vorname",
+    "local-admin": "Lokale Systemadministration (unabhängig von Keycloak)",
+    "logout-warning": "Die Abmeldung konnte nicht vollständig bestätigt werden. Bitte prüfen Sie Ihre aktiven Sitzungen bei Keycloak.",
     "admin": "System-Administrator:in"
   },
   "admin": {
@@ -993,6 +995,7 @@
     "created_at": "Hochgeladen am"
   },
   "error": {
+    "auth_account_conflict": "Der Anmeldename ist bereits einem anderen Konto zugeordnet. Bitte lassen Sie die Zuordnung durch die Systemadministration prüfen.",
     "auth_login_failed_title": "Anmeldung nicht abgeschlossen",
     "auth_login_failed_message": "Die Anmeldung konnte nicht abgeschlossen werden. Bitte starten Sie die Anmeldung erneut. Bleibt der Fehler bestehen, wenden Sie sich an die Administration.",
     "auth_provider_unavailable_message": "Der Anmeldedienst ist derzeit nicht erreichbar. Bitte versuchen Sie es später erneut.",

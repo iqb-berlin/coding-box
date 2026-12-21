@@ -21,7 +21,7 @@ export class CodingReliabilityService {
   private readonly workspaceSettingsService = inject(WorkspaceSettingsService);
 
   private get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   getCohensKappaStatistics(

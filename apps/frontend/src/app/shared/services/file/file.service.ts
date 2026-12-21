@@ -81,7 +81,7 @@ export class FileService {
   private validationTaskStateService = inject(ValidationTaskStateService);
 
   get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
+    return {};
   }
 
   getDirectDownloadLink(): string {

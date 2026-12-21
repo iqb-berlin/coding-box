@@ -1,17 +1,9 @@
+import { activeLogin, browserSession, stubSession } from '../support/browser-session';
+
 describe('My account in a workspace', () => {
   const workspaceId = 12;
   const route = '/workspace-admin/12/coding/my-jobs?filter=open';
   const identity = 'account-user';
-  const token = (firstName: string) => {
-    const claims = {
-      sub: identity, preferred_username: identity, given_name: firstName,
-      exp: Math.floor(Date.now() / 1000) + 3600, realm_access: { roles: ['admin'] }
-    };
-    const payload = Cypress.Buffer.from(JSON.stringify(claims)).toString('base64')
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    return `header.${payload}.signature`;
-  };
-
   function openAccount() {
     cy.get('coding-box-user-menu > button').click();
     cy.contains('[role="menuitem"]', 'Mein Konto').click();
@@ -20,10 +12,9 @@ describe('My account in a workspace', () => {
 
   beforeEach(() => {
     cy.stubWorkspace({ workspaceId, identity });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity, given_name: 'Geändert' } });
+    stubSession(identity, { given_name: 'Vorher' });
     cy.visit(`/#${route}`, { onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token('Vorher'));
-      win.localStorage.setItem('refresh_token', 'session');
+      win.localStorage.setItem(activeLogin, 'session');
     } });
     cy.get('coding-box-my-coding-jobs').should('be.visible');
     openAccount();
@@ -40,7 +31,7 @@ describe('My account in a workspace', () => {
     });
     cy.intercept('POST', '**/api/auth/exchange', req => {
       expect(req.body.browser_verifier).to.have.length(43);
-      req.reply({ access_token: token('Geändert'), refresh_token: 'updated-session', accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' } });
+      req.reply({ ...browserSession(identity, 'updated-session', { given_name: 'Geändert' }), accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' } });
     }).as('accountExchange');
     cy.contains('button', 'Profildaten ändern').click();
     cy.wait('@accountExchange');
@@ -100,8 +91,7 @@ describe('My account in a workspace', () => {
   });
 
   it('shows login when the provider rejects the returning tab’s session', () => {
-    cy.intercept('POST', '**/api/auth/validate', { statusCode: 401 }).as('sessionCheck');
-    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 401 });
+    cy.intercept('POST', '**/api/auth/session', { statusCode: 401 }).as('sessionCheck');
     cy.window().then(win => win.dispatchEvent(new Event('focus')));
     cy.wait('@sessionCheck');
     cy.get('.login-button').should('be.visible');
@@ -112,16 +102,14 @@ describe('My account in a workspace', () => {
 describe('Login in a second browser document', () => {
   it('loads the workspace list in a tab that opened before login', () => {
     cy.stubWorkspace({ workspaceId: 12, identity: 'account-user' });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'account-user' } });
+    stubSession('account-user');
     cy.visit('/#/home');
     cy.get('.login-button').should('be.visible');
     cy.window().then(win => {
       const sibling = win.document.createElement('iframe');
       win.document.body.appendChild(sibling);
       const storage = sibling.contentWindow!.localStorage;
-      const claims = { sub: 'account-user', exp: Math.floor(Date.now() / 1000) + 3600 };
-      storage.setItem('auth_token', `header.${Cypress.Buffer.from(JSON.stringify(claims)).toString('base64')}.signature`);
-      storage.setItem('refresh_token', 'session');
+      storage.setItem(activeLogin, 'session');
       sibling.remove();
     });
     cy.get('.workspace-list').should('contain.text', 'E2E Workspace');

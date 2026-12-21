@@ -276,22 +276,15 @@ make coding-box-up
 
 ### Keycloak Auth Flow (OIDC + PKCE)
 
-Die Anwendung nutzt **Keycloak** als Identity Provider mit dem **OAuth2 Authorization Code Flow** und **PKCE**:
+Die Kodierbox verwendet den Authorization Code Flow mit PKCE.
 
-1. **Login starten** (`GET /api/auth/login`): Backend erzeugt `state` und PKCE (`code_verifier`, `code_challenge`) und leitet zum Keycloak‑Login weiter.
-2. **Benutzer‑Login**: Nutzer meldet sich bei Keycloak an (Passwort, SSO, etc.).
-3. **Callback** (`GET /api/auth/callback`): Keycloak liefert `code` und `state` zurück.
-4. **Token‑Exchange**: Backend tauscht `code` gegen Tokens am Keycloak‑Token‑Endpoint, mit PKCE `code_verifier` (ohne Client‑Secret).
-5. **Userinfo**: Backend ruft User‑Profil via `userinfo`‑Endpoint ab.
-6. **User‑Persistenz**: Nutzer wird in der lokalen DB gespeichert (Identität über `sub`).
-7. **Token‑Weitergabe**: Backend leitet den Nutzer zur Frontend‑URL zurück und hängt `token`, `id_token`, `refresh_token` als Query‑Params an.
-8. **Frontend‑Session**: Frontend speichert Tokens in `localStorage` und lädt `auth-data` (Arbeitsbereiche).
+1. Der Browser startet die Anmeldung mit einer zufälligen Challenge. Das Backend bindet sie an den PKCE-Vorgang und leitet zu Keycloak weiter.
+2. Nach der Anmeldung tauscht das Backend den Code bei Keycloak ein. Zurück zur Anwendung gelangt der kurzlebige Einmalcode `auth_code`.
+3. Der Browser löst ihn mit seinem Verifier ein. Das Backend prüft das signierte Zugriffstoken und ordnet das Konto anhand von `iss` und `sub` zu.
+4. Die persönlichen Tokens bleiben auf dem Server. Der Browser erhält ein Secure- und HttpOnly-Cookie. Die Anwendung lädt die Berechtigungen und Arbeitsbereiche über `auth-data`.
+5. Beim Abmelden löscht das Backend die Anwendungssitzung und fordert die Abmeldung bei Keycloak an.
 
-Details:
-- `state` enthält optional die Ziel‑URL (`redirect_uri`) und wird serverseitig geprüft.
-- PKCE‑Verifier wird serverseitig kurzzeitig gespeichert (TTL 5 Minuten).
-- API‑Requests senden den Access‑Token als `Authorization: Bearer <token>`.
-- Logout nutzt `POST /api/auth/logout` und invalidiert die SSO‑Session bei Keycloak.
+**Vor dem Update** die [Migration von Konten und Adminrechten](docs/oidc-browser-sessions-de.md) vorbereiten. Bestehende Adminrechte erfordern eine dokumentierte Entscheidung. Die [OIDC-Dokumentation](docs/oidc-authentication-de.md) beschreibt die Voraussetzungen.
 
 ---
 

@@ -2,6 +2,7 @@ import {
   DestroyRef, Injectable, NgZone, OnDestroy, inject
 } from '@angular/core';
 import { Router } from '@angular/router';
+import { ACTIVE_LOGIN } from './browser-login';
 import { AppService } from './app.service';
 import { AuthService, EXPLICIT_LOGOUT_KEY } from './auth.service';
 import { AuthRefreshUnavailableError } from '../interceptors/auth-refresh-unavailable.error';
@@ -125,9 +126,10 @@ export class AuthSessionActivityService implements OnDestroy {
     const onCredentialsChanged = (event: StorageEvent) => {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === EXPLICIT_LOGOUT_KEY ||
-        ((event.key === 'auth_token' || event.key === 'refresh_token' || event.key === null) && event.newValue === null)) {
+        ((event.key === ACTIVE_LOGIN || event.key === null) && event.newValue === null)) {
         this.authService.handleRemovedCredentials();
-      } else if (event.key === 'auth_token' && document.visibilityState === 'visible') {
+      } else if ((event.key === ACTIVE_LOGIN || (event.key === 'coding-box-session-renewed' &&
+          this.authService.refreshFailure())) && document.visibilityState === 'visible') {
         this.authService.checkReturningSession();
       }
     };
@@ -246,13 +248,13 @@ export class AuthSessionActivityService implements OnDestroy {
 
   private refreshSessionAfterActivity(): void {
     const generation = this.authService.getSessionGeneration();
-    const refreshToken = this.authService.getRefreshToken();
+    const revision = this.authService.getLoginRevision();
     const expireCurrentSession = () => {
-      if (generation === this.authService.getSessionGeneration() && refreshToken === this.authService.getRefreshToken()) {
+      if (generation === this.authService.getSessionGeneration() && revision === this.authService.getLoginRevision()) {
         this.expireSession();
       }
     };
-    this.authService.getValidToken(0)
+    this.authService.getValidSession(0)
       .then(token => {
         if (!token) expireCurrentSession();
       })
@@ -286,6 +288,7 @@ export class AuthSessionActivityService implements OnDestroy {
     this.ngZone.run(() => {
       this.clearTimers();
       this.appService.setSessionExpiryWarning(false);
+      this.authService.expireIdleSession();
       this.appService.requireReAuthentication(this.router.url);
     });
   }

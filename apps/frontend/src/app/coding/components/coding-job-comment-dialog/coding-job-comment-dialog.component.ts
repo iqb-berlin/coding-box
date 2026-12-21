@@ -15,6 +15,7 @@ import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule } from '@ngx-translate/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { recoveryOwner } from '../../../core/services/browser-login';
 import { AuthSessionState } from '../../../core/services/auth-session-state.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
@@ -85,11 +86,11 @@ export class CodingJobCommentDialogComponent {
     const key = this.data.draftKey;
     const session = inject(AuthSessionState);
     const recovery = inject(SessionRecoveryService);
-    const owner = session.loggedUser()?.sub;
+    const owner = recoveryOwner(session.loggedUser());
     if (!key || !owner || !recovery.belongsTo(owner)) return;
 
     this.commentText = recovery.peekDraft<string>(key) ?? this.data.comment;
-    const ownsDialog = () => session.loggedUser()?.sub === owner && recovery.belongsTo(owner);
+    const ownsDialog = () => recoveryOwner(session.loggedUser()) === owner && recovery.belongsTo(owner);
     const unregister = recovery.registerProvider({
       key,
       capture: () => {

@@ -1,3 +1,4 @@
+import { sessionHeaders } from '../support/browser-session';
 type OwnershipKind = 'bundle' | 'definition' | 'job' | 'training';
 type OwnershipRows = Record<OwnershipKind, {
   own: number;
@@ -36,7 +37,7 @@ describe('coding ownership with real role login and PostgreSQL', () => {
   }
   function login(username: string) {
     cy.intercept('POST', '**/api/auth/exchange', request => {
-      request.continue(response => { token = response.body.access_token; });
+      request.continue(response => { token = response.body.revision; });
     }).as('roleToken');
     cy.visit('/');
     cy.get('.login-button').click();
@@ -54,7 +55,7 @@ describe('coding ownership with real role login and PostgreSQL', () => {
       url: `${setup.apiUrl}/api${route}`,
       method,
       body,
-      headers: { authorization: `Bearer ${token}` },
+      headers: sessionHeaders(token),
       failOnStatusCode: false,
       log: false
     }));

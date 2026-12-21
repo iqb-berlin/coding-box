@@ -1,3 +1,5 @@
+import { activeLogin, browserSession } from '../support/browser-session';
+
 import type { VariableCoverageOverviewDto } from '../../api-dto/coding/coding-coverage.dto';
 
 const variables = [
@@ -559,7 +561,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.window().then(win => {
       const key = 'coding-job-definition-active-state';
       win.sessionStorage.setItem(`coding-box-session-recovery:${key}`, JSON.stringify({
-        key, version: 1, createdAt: Date.now(), expiresAt: Date.now() + 60_000,
+        key, version: 1, ownerId: JSON.stringify(['https://issuer.example', 'e2e-user']), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
         data: {
           workspaceId: 5, mode: 'definition', isEdit: false,
           formValue: { name: 'Recovered workflow draft', durationSeconds: 30, maxCodingCases: 4 },
@@ -1320,13 +1322,11 @@ describe('Zoneless manual preparation workflows', () => {
     openTraining();
     const label = '[formControlName="trainingLabel"]';
     cy.get('@training').find(label).type('Entwurf zur Kodierschulung');
-    let accessToken: string;
     cy.window().then(win => {
-      accessToken = win.localStorage.getItem('auth_token')!;
       const sibling = win.document.createElement('iframe');
       win.document.body.appendChild(sibling);
       const storage = sibling.contentWindow!.localStorage;
-      ['auth_token', 'id_token', 'refresh_token'].forEach(key => storage.removeItem(key));
+      storage.removeItem(activeLogin);
       sibling.remove();
     });
     cy.get('.reauthentication-hint').should('be.visible');
@@ -1338,7 +1338,7 @@ describe('Zoneless manual preparation workflows', () => {
       req.redirect(redirect.href);
     });
     cy.intercept('POST', '**/api/auth/exchange', req => {
-      req.reply({ access_token: accessToken, refresh_token: accessToken });
+      req.reply(browserSession('e2e-user', 'e2e-user'));
     });
     cy.get('.login-button').click();
     cy.get('coding-box-coder-training').find(label).should('have.value', 'Entwurf zur Kodierschulung');

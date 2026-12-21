@@ -1,3 +1,5 @@
+import { activeLogin, browserSession, stubSession } from '../support/browser-session';
+
 const identity = 'account-user';
 const route = '/workspace-admin/12/coding/my-jobs?filter=open';
 const encode = (claims: object) =>
@@ -9,11 +11,7 @@ const encode = (claims: object) =>
 const fixtureToken = (claims: object) =>
   `header.${encode({ ...claims, exp: Math.floor(Date.now() / 1000) + 3600 })}.signature`;
 const login = (storage: Storage): void => {
-  storage.setItem(
-    'auth_token',
-    fixtureToken({ sub: identity, preferred_username: identity, realm_access: { roles: ['admin'] } })
-  );
-  storage.setItem('refresh_token', 'session');
+  storage.setItem(activeLogin, 'session');
 };
 
 // Use a second document as in my-account.cy.ts so the browser delivers actual storage events.
@@ -29,7 +27,7 @@ function changeInSibling(write: (storage: Storage) => void): void {
 describe('Account actions and session changes in other tabs', () => {
   beforeEach(() => {
     cy.stubWorkspace({ workspaceId: 12, identity });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } });
+    stubSession(identity);
   });
 
   function holdProfileCallback(): () => void {
@@ -42,8 +40,7 @@ describe('Account actions and session changes in other tabs', () => {
       entered = true;
       return gate.then(() =>
         req.reply({
-          access_token: fixtureToken({ sub: identity }),
-          refresh_token: 'delayed',
+          ...browserSession(identity, 'delayed'),
           accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' }
         })
       );
@@ -62,15 +59,14 @@ describe('Account actions and session changes in other tabs', () => {
     const proceed = holdProfileCallback();
     changeInSibling((store) => {
       store.setItem('coding-box-login-revision', 'new-login');
-      login(store);
-      store.setItem('refresh_token', 'new-session');
+      store.setItem(activeLogin, 'new-session');
     });
     cy.then(proceed);
     cy.wait('@exchange');
     cy.wait('@authData');
     cy.location('search').should('eq', '');
     cy.location('hash').should('eq', '#/home');
-    cy.window().should((win) => expect(win.localStorage.getItem('refresh_token')).to.eq('new-session'));
+    cy.window().should((win) => expect(win.localStorage.getItem(activeLogin)).to.eq('new-session'));
     cy.get('.workspace-list').should('be.visible');
     cy.get('mat-snack-bar-container, .auth-login-failed').should('not.exist');
   });
@@ -78,9 +74,7 @@ describe('Account actions and session changes in other tabs', () => {
   it('keeps an explicit logout in effect when a profile callback finishes late', () => {
     const proceed = holdProfileCallback();
     changeInSibling((store) => {
-      store.removeItem('auth_token');
-      store.removeItem('id_token');
-      store.removeItem('refresh_token');
+      store.removeItem(activeLogin);
       store.setItem('coding-box-explicit-logout', 'logout1');
     });
     cy.window().should((win) => expect(win.sessionStorage.getItem('coding-box-explicit-logout')).to.eq('logout1'));
@@ -93,8 +87,8 @@ describe('Account actions and session changes in other tabs', () => {
     cy.get('@removeCallback').should('have.been.called');
     cy.location('search').should('eq', '');
     cy.window().then((win) => {
-      expect(win.localStorage.getItem('refresh_token'), 'still signed out').to.eq(null);
-      expect(win.localStorage.getItem('auth_token')).to.eq(null);
+      expect(win.localStorage.getItem(activeLogin), 'still signed out').to.eq(null);
+      expect(win.localStorage.getItem(activeLogin)).to.eq(null);
     });
     cy.get('.login-button').should('be.visible');
     cy.get('coding-box-user-menu, .auth-login-failed').should('not.exist');
@@ -106,13 +100,13 @@ describe('Account actions and session changes in other tabs', () => {
     const gate = new Cypress.Promise<void>((resolve) => {
       proceed = resolve;
     });
-    cy.intercept('POST', '**/api/auth/refresh', (req) => {
+    cy.intercept('POST', '**/api/auth/session', (req) => {
       entered = true;
-      return gate.then(() => req.reply({ access_token: fixtureToken({ sub: identity }), refresh_token: 'session' }));
+      return gate.then(() => req.reply(browserSession(identity)));
     }).as('delayedRefresh');
     cy.visit('/#' + route, {
       onBeforeLoad(win) {
-        win.localStorage.setItem('refresh_token', 'session');
+        win.localStorage.setItem(activeLogin, 'session');
       }
     });
     cy.wrap(null).should(() => expect(entered).to.eq(true));
@@ -146,13 +140,14 @@ describe('Account actions and session changes in other tabs', () => {
   }
 
   it('resumes bootstrap when another tab recovers from a refresh outage', () => {
-    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 503, body: { code: 'provider-unavailable' } });
+    cy.intercept('POST', '**/api/auth/session', { statusCode: 503, body: { code: 'provider-unavailable' } });
     cy.visit('/#/home', {
       onBeforeLoad(win) {
-        win.localStorage.setItem('refresh_token', 'unavailable');
+        win.localStorage.setItem(activeLogin, 'unavailable');
       }
     });
     cy.get('.auth-refresh-unavailable').should('be.visible');
+    stubSession(identity);
     changeInSibling(login);
     cy.wait('@authData');
     cy.get('.workspace-list').should('be.visible');
@@ -166,16 +161,14 @@ describe('Account actions and session changes in other tabs', () => {
       }
     });
     cy.get('coding-box-my-coding-jobs').should('be.visible');
-    cy.intercept({ method: 'POST', url: '**/api/auth/validate', times: 1 }, { statusCode: 401 });
-    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 503, body: { code: 'provider-unavailable' } });
+    cy.intercept('POST', '**/api/auth/session', { statusCode: 503, body: { code: 'provider-unavailable' } });
     cy.window().then((win) => {
       win.dispatchEvent(new Event('focus'));
     });
     cy.get('.auth-refresh-unavailable').should('be.visible');
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } }).as('validateRenewed');
+    cy.intercept('POST', '**/api/auth/session', { body: browserSession(identity) }).as('validateRenewed');
     changeInSibling((store) => {
-      store.setItem('auth_token', fixtureToken({ sub: identity, preferred_username: identity, jti: 'renewed' }));
-      store.setItem('refresh_token', 'renewed');
+      store.setItem('coding-box-session-renewed', 'session:1');
     });
     cy.wait('@validateRenewed');
     cy.get('.auth-refresh-unavailable').should('not.exist');
@@ -191,10 +184,7 @@ describe('Account actions and session changes in other tabs', () => {
     });
     cy.get('coding-box-my-coding-jobs').should('be.visible');
     let attempts = 0;
-    cy.intercept('POST', '**/api/auth/validate', { statusCode: 401, body: { code: 'session-invalid' } }).as(
-      'validate'
-    );
-    cy.intercept('POST', '**/api/auth/refresh', (req) => {
+    cy.intercept('POST', '**/api/auth/session', (req) => {
       attempts += 1;
       req.reply(
         attempts === 1
@@ -205,7 +195,6 @@ describe('Account actions and session changes in other tabs', () => {
     cy.window().then((win) => {
       win.dispatchEvent(new Event('focus'));
     });
-    cy.wait('@validate');
     cy.wait('@refresh');
     // A window focus change would independently trigger validation and mask the button's behavior.
     cy.get('.auth-refresh-unavailable button')
@@ -222,6 +211,7 @@ describe('Account actions and session changes in other tabs', () => {
     cy.visit('/#' + route);
     cy.get('.login-button').should('be.visible');
     cy.location('hash').should('include', 'returnUrl=');
+    stubSession(identity);
     changeInSibling(login);
     cy.wait('@authData');
     cy.location('hash').should('eq', '#' + route);
@@ -259,8 +249,7 @@ describe('Account actions and session changes in other tabs', () => {
 
   function logoutInSibling(): void {
     changeInSibling((store) => {
-      store.removeItem('auth_token');
-      store.removeItem('refresh_token');
+      store.removeItem(activeLogin);
       store.setItem('coding-box-explicit-logout', 'logout');
     });
     cy.window().should((win) => expect(win.sessionStorage.getItem('coding-box-explicit-logout')).to.eq('logout'));
@@ -276,12 +265,11 @@ describe('Account actions and session changes in other tabs', () => {
 
   it('leaves an independent replay open when a second tab signs in and out', () => {
     const frame = visitIndependentReplay(false);
-    cy.window().then((win) => expect(win.localStorage.getItem('auth_token')).to.eq(null));
-    // The refresh-token event follows the access-token event that triggers session adoption.
+    cy.window().then((win) => expect(win.localStorage.getItem(activeLogin)).to.eq(null));
     cy.window().then((win) => {
       const observed = cy.stub().as('siblingLogin');
       win.addEventListener('storage', (event) => {
-        if (event.key === 'refresh_token') observed();
+        if (event.key === activeLogin) observed();
       });
     });
     changeInSibling(login);

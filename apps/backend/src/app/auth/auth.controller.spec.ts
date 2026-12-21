@@ -1,18 +1,16 @@
 import { HttpStatus } from '@nestjs/common';
 import { Response } from 'express';
-import { ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
-import { AuthService } from './service/auth.service';
+import { BrowserSessionService } from './service/browser-session.service';
 import { OAuth2ClientCredentialsService } from './service/oauth2-client-credentials.service';
 import { OidcAuthService } from './service/oidc-auth.service';
-import { UsersService } from '../database/services/users';
-import { JwtStrategy } from './jwt.strategy';
 import { AuthFailureException } from './auth-failure.exception';
 
 describe('AuthController', () => {
   let controller: AuthController;
   let oidcAuthService: jest.Mocked<Partial<OidcAuthService>>;
-  let authService: jest.Mocked<Partial<AuthService>>;
+  const browser = { get: (name: string) => (name === 'Sec-Fetch-Site' ? 'same-origin' : '1') } as never;
+  const sessions = { open: jest.fn().mockResolvedValue({ revision: 'new' }) };
   let response: Response;
   let redirect: jest.Mock;
   let json: jest.Mock;
@@ -85,14 +83,12 @@ describe('AuthController', () => {
       ))
     };
 
-    authService = {
-      storeOidcProviderUser: jest.fn().mockResolvedValue(undefined)
-    };
+    sessions.open.mockClear();
 
     controller = new AuthController(
       {} as OAuth2ClientCredentialsService,
       oidcAuthService as unknown as OidcAuthService,
-      authService as unknown as AuthService
+      sessions as unknown as BrowserSessionService
     );
 
     redirect = jest.fn();
@@ -246,44 +242,6 @@ describe('AuthController', () => {
     );
   });
 
-  it('keeps the existing user id when a renamed OIDC user logs in through the callback and JWT guard', async () => {
-    const existingUser = {
-      id: 7, identity: 'subject', issuer, username: 'old-name', isAdmin: false, firstName: 'Ada', lastName: 'Lovelace'
-    };
-    const usersRepository = {
-      findOne: jest.fn().mockImplementation(async ({ where }) => (
-        where.some((condition: Record<string, unknown>) => Object.entries(condition)
-          .every(([key, value]) => existingUser[key] === value)) ? existingUser : null
-      )),
-      update: jest.fn().mockImplementation(async (_criteria, fields) => Object.assign(existingUser, fields)),
-      create: jest.fn().mockImplementation(data => ({ ...data, id: 8 })),
-      save: jest.fn().mockImplementation(async data => data)
-    };
-    const usersService = new UsersService(usersRepository as never, {} as never);
-    authService.storeOidcProviderUser?.mockImplementation(user => usersService.createOidcProviderUser(user));
-    oidcAuthService.getUserInfo?.mockResolvedValue({ sub: 'subject', preferred_username: 'new-name' });
-
-    await controller.callback('auth-code', encodedState('/workspace/1'), response);
-
-    const jwtStrategy = new JwtStrategy({
-      get: (key: string) => ({
-        OIDC_ISSUER: issuer,
-        OIDC_JWKS_URI: `${issuer}/protocol/openid-connect/certs`,
-        OAUTH2_CLIENT_ID: 'coding-box'
-      })[key]
-    } as ConfigService, usersService);
-    const requestUser = await jwtStrategy.validate({
-      sub: 'subject', iss: issuer, preferred_username: 'new-name', azp: 'coding-box'
-    });
-
-    expect(authService.storeOidcProviderUser).toHaveBeenCalledWith(expect.objectContaining({ issuer }));
-    expect(requestUser.id).toBe(7);
-    expect(existingUser).toMatchObject({
-      id: 7, issuer, username: 'new-name', firstName: 'Ada', lastName: 'Lovelace'
-    });
-    expect(usersRepository.save).not.toHaveBeenCalled();
-  });
-
   it('does not return tokens for successful callbacks with a disallowed redirect URL', async () => {
     await controller.callback('auth-code', encodedState('https://evil.example.test/phish'), response);
 
@@ -292,17 +250,10 @@ describe('AuthController', () => {
     expect(oidcAuthService.storeTokenExchange).not.toHaveBeenCalled();
   });
 
-  it('exchanges a one-time login code for stored tokens', async () => {
+  it('exchanges a one-time login code for a browser session', async () => {
     await expect(controller.exchangeLoginCode({
-      code: 'exchange-code',
-      browser_verifier: browserVerifier
-    })).resolves.toEqual(
-      expect.objectContaining({
-        access_token: 'access-token',
-        refresh_token: 'refresh-token'
-      })
-    );
-
+      code: 'exchange-code', browser_verifier: browserVerifier
+    }, browser, response)).resolves.toEqual({ revision: 'new' });
     expect(oidcAuthService.consumeTokenExchange).toHaveBeenCalledWith('exchange-code', browserVerifier);
   });
 
@@ -313,7 +264,7 @@ describe('AuthController', () => {
       `https://app.example.test/workspace/1?error=authentication_failed&auth_error=${code}&request_id=login-request`
     );
     expect(oidcAuthService.storeTokenExchange).not.toHaveBeenCalled();
-    expect(authService.storeOidcProviderUser).not.toHaveBeenCalled();
+    expect(sessions.open).not.toHaveBeenCalled();
   });
 
   it('refreshes OIDC tokens through the backend refresh endpoint', async () => {
@@ -333,7 +284,7 @@ describe('AuthController', () => {
     await expect(controller.exchangeLoginCode({
       code: 'expired-code',
       browser_verifier: browserVerifier
-    })).rejects.toThrow('Invalid or expired login code');
+    }, browser, response)).rejects.toThrow('Invalid or expired login code');
   });
 
   it('does not store disallowed login redirect URLs in the state parameter', async () => {

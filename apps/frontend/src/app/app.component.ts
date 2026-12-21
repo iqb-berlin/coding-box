@@ -175,11 +175,17 @@ export class AppComponent implements OnInit, OnDestroy {
         if (this.appService.authBootstrapStatus === 'checking' || this.appService.authBootstrapStatus === 'backend-login-running') return;
         this.handleAuthenticationRestored().catch(() => undefined);
       });
+    if (sessionStorage.getItem('coding-box-logout-warning')) {
+      sessionStorage.removeItem('coding-box-logout-warning');
+      this.translate.get(['user.logout-warning', 'common.close']).subscribe(labels => {
+        this.snackBar.open(labels['user.logout-warning'], labels['common.close'], { duration: 12000 });
+      });
+    }
     const exchange = await this.handleAuthCallback();
     // Polling uses the auth interceptor and must not refresh the previous session during an exchange.
     this.systemNotifications.startPolling();
     let refreshUnavailable = false;
-    const activeToken = await this.authService.getValidToken(0).catch(error => {
+    const activeToken = await this.authService.getValidSession(0).catch(error => {
       if (!(error instanceof AuthRefreshUnavailableError)) throw error;
       refreshUnavailable = true;
       this.appService.setAuthBootstrapStatus('refresh-unavailable');
@@ -188,7 +194,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
     // A sibling can finish refresh while this tab is still checking. Its storage
     // event cannot bootstrap the tab yet and our own response is now obsolete.
-    if (activeToken || (!refreshUnavailable && this.authService.hasValidToken())) {
+    if (activeToken || (!refreshUnavailable && this.authService.hasValidSession())) {
       this.setAuthState();
       const loaded = await this.loadAuthData(this.session.loggedUser()?.sub || '');
       const accountResult = exchange?.accountActionResult;
@@ -198,7 +204,7 @@ export class AppComponent implements OnInit, OnDestroy {
         const outcome = accountResult.status === 'success' ? actionKey : accountResult.status;
         const messageKey = `ui-text.my-account.result.${outcome}`;
         this.translate.get([messageKey, 'common.close']).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(labels => {
-          if (exchange.access_token === this.authService.getToken()) {
+          if (exchange.revision === this.authService.getLoginRevision()) {
             this.snackBar.open(labels[messageKey], labels['common.close'], { duration: 6000 });
           }
         });
@@ -275,7 +281,7 @@ export class AppComponent implements OnInit, OnDestroy {
       let code: unknown;
       if (error instanceof HttpErrorResponse) {
         const unavailable = [0, 408, 429, 500, 502, 503, 504].includes(error.status);
-        code = error.error?.code || (unavailable ? 'provider-unavailable' : 'session-invalid');
+        code = error.status === 409 ? 'account-conflict' : error.error?.code || (unavailable ? 'provider-unavailable' : 'session-invalid');
       }
       this.appService.markLoginFailed(code, error instanceof HttpErrorResponse ? error.headers.get('X-Request-Id') : undefined);
       this.removeAuthCallbackParams();

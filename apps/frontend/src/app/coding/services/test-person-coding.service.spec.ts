@@ -31,7 +31,7 @@ describe('TestPersonCodingService', () => {
   let service: TestPersonCodingService;
   let httpMock: HttpTestingController;
   let codingBackgroundJobsService: CodingBackgroundJobsService;
-  let authService: { getValidToken: jest.Mock };
+  let authService: { getValidSession: jest.Mock };
   let appServiceMock: jest.Mocked<AppService>;
   let workspaceSettingsServiceMock: jest.Mocked<WorkspaceSettingsService>;
   let fetchMock: jest.Mock;
@@ -69,7 +69,7 @@ describe('TestPersonCodingService', () => {
       writable: true
     });
     authService = {
-      getValidToken: jest.fn().mockResolvedValue(mockAuthToken)
+      getValidSession: jest.fn().mockResolvedValue(mockAuthToken)
     };
 
     TestBed.configureTestingModule({
@@ -119,7 +119,7 @@ describe('TestPersonCodingService', () => {
       const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding`);
       expect(req.request.body).toEqual({ selection, autoCoderRun: 1 });
       expect(req.request.method).toBe('POST');
-      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockResponse);
     });
 
@@ -182,11 +182,12 @@ describe('TestPersonCodingService', () => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${mockAuthToken}`
+            'X-Coding-Box-Browser': '1',
+            'X-Coding-Box-Revision': mockAuthToken
           }
         })
       );
-      expect(authService.getValidToken).toHaveBeenCalled();
+      expect(authService.getValidSession).toHaveBeenCalled();
     });
   });
 
@@ -619,7 +620,7 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/progress-overview`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockResponse);
     });
 
@@ -656,7 +657,7 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/aggregation-settings`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockResponse);
     });
 
@@ -686,7 +687,7 @@ describe('TestPersonCodingService', () => {
         threshold: 9,
         flags: [ResponseMatchingFlag.NO_AGGREGATION]
       });
-      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockResponse);
     });
   });

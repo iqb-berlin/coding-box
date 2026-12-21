@@ -11,10 +11,10 @@ verification scopes of #564, #565 and #1018 remain unchanged.
 ## 1. Introduction
 
 Kodierbox uses Authorization Code with PKCE. The browser authenticates at the
-provider; the backend exchanges the provider's authorization code and requests
-userinfo. The redirect back to the application contains only a short-lived,
-browser-bound one-time `auth_code`, never an access or refresh token.
-The initiating browser redeems it through `POST /api/auth/exchange`.
+provider. The backend exchanges the provider code and redirects to the application
+with a short-lived, browser-bound one-time `auth_code`. The browser redeems it
+through `POST /api/auth/exchange`. Before upgrading, review the
+[account and permission migration procedure (German)](oidc-browser-sessions-de.md).
 
 Keycloak is the currently evidenced provider integration. Configurable OIDC
 endpoints do not establish compatibility with every OIDC provider; section 6
@@ -248,10 +248,13 @@ All routes below include the global backend prefix `/api`:
 | Route | Contract |
 | --- | --- |
 | `GET /api/auth/login` | Requires `browser_challenge` (43-character base64url SHA256), optional allowed application return `redirect_uri`; creates server-side PKCE and redirects. The account dialog can also request `UPDATE_PROFILE`, `UPDATE_PASSWORD` or `CONFIGURE_TOTP` via `account_action`. The backend passes the selection to Keycloak as `kc_action`. |
-| `GET /api/auth/callback` | Provider `code`/`state`; consumes PKCE, exchanges code, requests userinfo, stores identity; redirects with `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; returns tokens once to the matching initiating browser. Account actions may include `accountActionResult` with the requested action and Keycloak’s `success`, `cancelled` or `error` status. |
-| `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; refreshes provider tokens, returns 401 for an invalid session or 503 for provider/configuration failures. |
-| `POST /api/auth/logout` | Refresh token in body; attempts provider logout. Local logout remains possible if the provider call fails. |
+| `GET /api/auth/callback` | Exchanges the provider code with PKCE and redirects with `auth_code`. |
+| `POST /api/auth/exchange` | Accepts `code` and `browser_verifier`, sets the cookie and returns `profile`, `revision` and optional `accountActionResult` with the requested action and Keycloak status `success`, `cancelled` or `error`. |
+| `POST /api/auth/session` | Checks the session and renews provider tokens on the server when needed. |
+| `DELETE /api/auth/session` | Ends an idle application session. |
+| `POST /api/auth/session/logout` | Ends the application session. `providerLogout` reports whether Keycloak confirmed logout. |
+| `DELETE /api/admin/users/:userId/sessions` | System administrators can revoke all existing application sessions of one account. |
+| `POST /api/auth/refresh`, `POST /api/auth/logout` | API clients supply their own `refresh_token` in the request body. The browser uses the session routes. |
 | `GET /api/auth/profile` | Redirects to separately configured account management. |
 | `GET /api/auth/account-security` | Lists the signed-in user’s OTP devices and sessions. The user token needs the `account` audience and the corresponding account roles. |
 | `DELETE /api/auth/account-security/sessions/:id` | Ends another session belonging to the caller. Removing an authenticator uses the interactive Keycloak action `delete_credential`. |
@@ -269,12 +272,13 @@ not the owner of this OIDC session.
 
 - Browser verifier in `sessionStorage` under `oidc_login_verifier`, removed after
   successful exchange. The binding therefore belongs to the initiating browser tab.
-- Access, ID and refresh tokens in `localStorage` under `auth_token`, `id_token`,
-  `refresh_token`. This is the implementation, not HttpOnly-cookie storage.
-  Logout removes these values. Do not export token values in tickets or HAR files.
-- `getValidToken()` refreshes absent or soon-expiring access tokens and coalesces
-  concurrent refreshes for the same session. Old responses must not overwrite a
-  new session or another person's session.
+- Old personal tokens are removed from `localStorage` and `sessionStorage`.
+  Tabs coordinate through a public login revision. The session secret is held
+  exclusively in a `Secure`, `HttpOnly`, `SameSite=Lax` cookie.
+- `getValidSession()` coalesces concurrent checks. Cookie requests require the
+  same origin and `X-Coding-Box-Browser: 1`. Protected routes receive the public
+  revision in `X-Coding-Box-Revision`. Session routes use `X-Previous-Login`.
+  Explicit workspace and replay credentials take precedence.
 - Genuine session failures require reauthentication. Temporary provider or
   configuration failures preserve the session and recovery draft.
 
@@ -291,13 +295,10 @@ not the owner of this OIDC session.
 6. Frontend posts code and browser verifier to `/api/auth/exchange`. The cache
    entry is atomically consumed only if the challenge matches. Wrong browser,
    expired code or reuse results in 401.
-7. Frontend stores tokens and uses the access token as bearer. Backend checks
-   RS256/JWKS, expiration, exact issuer, client (`azp` or `aud`) and `sub`, then
-   maps the local identity by provider issuer and subject.
-
-The application backend has no persistent refresh-token table. Redis holds
-short-lived PKCE/exchange state, including the temporary token set; provider
-sessions and browser token storage are separate.
+7. The backend verifies RS256/JWKS, lifetime, issuer, client (`azp` or `aud`)
+   and `sub`, maps the local account and stores the credentials in Redis for
+   up to eight hours. Renewal preserves this deadline. Loss of Redis data
+   requires users to sign in again.
 
 ### 3.4 Integration with Other Services
 
@@ -323,10 +324,9 @@ account/claim contract.
 
 ### 4.3 Logout
 
-Explicit logout removes local tokens and attempts to end the provider session
-using the refresh token. A failed provider call does not establish global
-server-side session revocation. Other tabs/sessions and already signed access
-tokens remain subject to their own state.
+Logout ends the application session across tabs. The application displays a
+warning if Keycloak fails to confirm logout. Manage other sessions in “My account”.
+To prevent future sign-ins, disable the account at the provider.
 
 ### 4.4 User Troubleshooting
 
@@ -475,10 +475,9 @@ provider boundaries. The current backend bearer path requires:
 - JWT access tokens, RS256 and reachable JWKS with a matching key. Opaque tokens
   or other signature algorithms are not supported by this path.
 - Exact `iss`, nonempty `sub`, and matching `azp` **or** `aud` containing
-  `OAUTH2_CLIENT_ID`. It uses `preferred_username`, falling back to `sub`.
-- Callback/userinfo uses `sub`, `preferred_username` and optional `given_name`,
-  `family_name`, `email`; align these claims deliberately for another provider.
-  Admin status/frontend roles expect `realm_access.roles`.
+  `OAUTH2_CLIENT_ID`. The access token must include `iat` and `exp`.
+- New accounts require `preferred_username`. Existing accounts retain their
+  name when this claim is missing. Session checks require matching `sub` in userinfo.
 - Account management uses `referrer`/`referrer_uri`, a remaining Keycloak assumption.
   Other providers need suitable profile-management and claim mapping configuration
   or a concrete adaptation.
@@ -491,32 +490,21 @@ provider needs a concrete use case and matching checks, not only a base-URL chan
 
 #### Concrete Claim and Provider Contract (#570)
 
-The three active consumers read claims from different responses:
-
 | Consumer | Source and required mapping |
 | --- | --- |
-| Backend callback | Userinfo with a nonempty `sub`; `preferred_username` is passed to local user creation, along with optional names/email. `admin` in `realm_access.roles` sets this call's admin information. The configured issuer is stored as the identity source. |
-| Backend bearer | RS256 access JWT using configured JWKS; exact issuer and matching `azp` or `aud`. `sub` is required; a missing/empty `preferred_username` falls back to `sub` here. Names/email and `realm_access.roles` are read from the access token. |
-| Frontend | Profile fields and `realm_access.roles` are decoded from the stored access token. Claims present only in the ID token or userinfo do not populate this path. The frontend does not replace server-side authorization. |
+| Login, renewal and bearer access | Signed access token with `iss`, `sub`, client and lifetime. Optional profile claims are `given_name`, `family_name` and `email`. |
+| User import | Shares the same issuer and subject mapping. Import does not grant local administrator privileges. |
+| Frontend | Receives a profile and effective admin status from the server. The backend checks each operation. |
 
-For another provider, explicitly configure roles and profile fields in **userinfo
-and access tokens**, or adapt the respective consumers. Supply a stable, nonempty
-`preferred_username` for the intended callback; that path does not have the bearer
-fallback to `sub` described above. `realm_access.roles` must be an array of role
-names; the administrator role is exactly `admin`.
-There is no general configurable claim mapper: `groups`, top-level `roles` or
-`resource_access` are not automatically translated to `realm_access.roles`.
-A new provider integration must keep local identity and expected roles consistent
-across all three paths.
+[Account mapping](../apps/backend/src/app/database/services/users/provider-account.ts)
+preserves local IDs, workspace membership and coding jobs on rename. A username
+bound to another identity produces HTTP 409. Use the
+[preview and confirmation procedure (German)](oidc-browser-sessions-de.md) before changing issuer.
 
-[Local user mapping](../apps/backend/src/app/database/services/users/users.service.ts)
-looks up both issuer/subject and username. A matching username can update the
-stored issuer/subject mapping. Changing the issuer URL therefore does not create
-separate users by itself. User synchronization retains existing local `isAdmin`
-(`previous isAdmin` or new admin claim); an absent admin claim does not
-automatically revoke that local permission. Separately check user mapping, local
-admin rights, workspace membership and job assignments before a planned switch;
-do not change existing accounts or permissions as a testing shortcut.
+The exact `admin` role in `realm_access.roles` grants inherited administration
+for at most five minutes from token issuance. A newer verified token without
+that role revokes the inherited grant. Explicit local grants remain independent.
+There is no automatic conversion from `groups`, top-level `roles` or `resource_access`.
 
 Further concrete protocol limits of the active
 [OIDC service](../apps/backend/src/app/auth/service/oidc-auth.service.ts):
@@ -569,6 +557,11 @@ backend addresses and their trust/network boundaries. HTTP examples refer to the
 isolated local development network.
 
 ## 7. Migration Guide
+
+**Before reopening access**, review all legacy administrator grants using the
+[account migration procedure (German)](oidc-browser-sessions-de.md). Unresolved
+local grants stay disabled pending a decision. Serve the UI and API on the same
+HTTPS origin. All users must sign in again.
 
 The [upgrade and restore procedure](auth-upgrade-and-restore.en.md) covers
 backups and manual OIDC configuration before the update. The script checks

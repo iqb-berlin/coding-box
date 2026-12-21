@@ -1,23 +1,21 @@
+import { activeLogin, browserSession, stubSession } from '../support/browser-session';
+
 describe('Backend OIDC callback', () => {
   it('exchanges the browser-bound login code and renders the authenticated workspace without zones', () => {
-    const encode = (value: object) => Cypress.Buffer.from(JSON.stringify(value)).toString('base64')
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const token = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({
-      sub: 'oidc-user', preferred_username: 'OIDC User', exp: Math.floor(Date.now() / 1000) + 3600
-    })}.signature`;
     const browserVerifier = 'V'.repeat(43);
     cy.intercept('GET', '**/api/admin/logo/settings', {
       body: { data: 'assets/images/IQB-LogoA.png?custom', alt: 'Instanzlogo', bodyBackground: '#123456' }
     });
     cy.intercept('GET', '**/api/system-notifications/active', { body: [] });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'oidc-user' } });
+    stubSession('oidc-user');
     cy.intercept('GET', '**/api/admin/users/access/*', { body: [] });
     cy.intercept('POST', '**/api/auth/exchange', request => {
       expect(request.body).to.deep.equal({ code: 'login-code', browser_verifier: browserVerifier });
-      request.reply({ access_token: token, refresh_token: 'refresh-token', token_type: 'Bearer', expires_in: 3600 });
+      request.reply(browserSession('oidc-user', 'session', { preferred_username: 'OIDC User' }));
     }).as('exchange');
     cy.intercept('GET', '**/api/auth-data?identity=oidc-user', request => {
-      expect(request.headers.authorization).to.equal(`Bearer ${token}`);
+      expect(request.headers.authorization).to.equal(undefined);
+      expect(request.headers['x-coding-box-revision']).to.equal('session');
       request.reply({
         userId: 7, userName: 'OIDC User', firstName: 'OIDC', lastName: 'User',
         email: 'oidc@example.org', isAdmin: false, workspaces: [
@@ -30,6 +28,9 @@ describe('Backend OIDC callback', () => {
 
     cy.visit('/?auth_code=login-code', {
       onBeforeLoad(win) {
+        for (const storage of [win.localStorage, win.sessionStorage]) {
+          for (const key of ['auth_token', 'id_token', 'refresh_token']) storage.setItem(key, 'legacy');
+        }
         win.sessionStorage.setItem('oidc_login_verifier', browserVerifier);
       }
     });
@@ -66,32 +67,26 @@ describe('Backend OIDC callback', () => {
     cy.get('.workspace-list a').should('have.length', 8);
     cy.window().then(win => {
       expect('Zone' in win).to.equal(false);
-      expect(win.localStorage.getItem('auth_token')).to.equal(token);
+      expect(win.localStorage.getItem(activeLogin)).to.equal('session');
+      for (const storage of [win.localStorage, win.sessionStorage]) {
+        for (const key of ['auth_token', 'id_token', 'refresh_token']) expect(storage.getItem(key)).to.equal(null);
+      }
       expect(win.sessionStorage.getItem('oidc_login_verifier')).to.equal(null);
     });
   });
 });
 
 describe('OIDC renewal and bootstrap diagnostics', () => {
-  const token = (expiresIn: number) => {
-    const encode = (value: object) => Cypress.Buffer.from(JSON.stringify(value)).toString('base64')
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    return `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({
-      sub: 'oidc-user', preferred_username: 'OIDC User', exp: Math.floor(Date.now() / 1000) + expiresIn
-    })}.signature`;
-  };
-
   const visitWithRefreshSession = () => cy.visit('/', {
     onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token(-60));
-      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+      win.localStorage.setItem(activeLogin, 'session');
     }
   });
 
   beforeEach(() => {
     cy.intercept('GET', '**/api/admin/logo/settings', { statusCode: 404, body: {} });
     cy.intercept('GET', '**/api/system-notifications/active', { body: [] });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'oidc-user' } });
+    stubSession('oidc-user');
     cy.intercept('GET', '**/api/auth-data*', {
       body: { userId: 7, userName: 'OIDC User', isAdmin: true, workspaces: [{ id: 12, name: 'Recovered Workspace' }] }
     }).as('authData');
@@ -106,8 +101,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
       }
     });
     cy.visit('/', { onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token(3600));
-      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+      win.localStorage.setItem(activeLogin, 'session');
     } });
     cy.get('.workspace-list a').should('have.length', 23);
     cy.get('input[type="search"]').should('be.visible');
@@ -119,8 +113,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
   it('F03 shows an authorization explanation after a protected view returns HTTP 403', () => {
     cy.intercept('GET', '**/api/admin/system-notifications', { statusCode: 403, body: { message: 'Forbidden' } }).as('deniedAction');
     cy.visit('/', { onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token(3600));
-      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+      win.localStorage.setItem(activeLogin, 'session');
     } });
     cy.wait('@authData');
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Recovered Workspace');
@@ -129,7 +122,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.get('coding-box-system-notifications-admin').should('be.visible');
     cy.get('mat-snack-bar-container').should('have.length', 1).and('be.visible');
     cy.get('.re-authentication, .reauthentication-hint, .login-button').should('not.exist');
-    cy.window().then(win => { expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token'); });
+    cy.window().then(win => { expect(win.localStorage.getItem(activeLogin)).to.equal('session'); });
     cy.get('mat-snack-bar-container').should('contain.text', 'Berechtigung')
       .and('not.contain.text', 'Systemhinweise konnten nicht geladen werden');
     cy.get('mat-snack-bar-container .mdc-snackbar__label').should('be.visible');
@@ -145,13 +138,12 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
         { statusCode: 500, body: { message: 'Acceptance test unavailable' } });
     }).as('authDataOutage');
     cy.visit('/', { onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token(3600));
-      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+      win.localStorage.setItem(activeLogin, 'session');
     } });
     cy.get('coding-box-user-workspaces-area', { timeout: 15000 }).should('contain.text', 'Die Sitzungsdaten konnten noch nicht geladen werden');
     cy.get('coding-box-user-workspaces-area').should('not.contain.text', 'Keine Arbeitsbereiche');
     cy.get('.re-authentication, .reauthentication-hint').should('not.exist');
-    cy.window().then(win => { expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token'); });
+    cy.window().then(win => { expect(win.localStorage.getItem(activeLogin)).to.equal('session'); });
     cy.then(() => { expect(requests, 'initial request and bounded retries').to.equal(4); available = true; });
     cy.screenshot('F04-auth-data-error', { capture: 'viewport' });
     cy.contains('coding-box-user-workspaces-area button', 'Erneut laden').click();
@@ -160,7 +152,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.get('coding-box-user-workspaces-area').should('not.contain.text', 'Die Sitzungsdaten konnten noch nicht geladen werden');
     cy.get('coding-box-error-message-display .backend-unavailable').should('not.exist');
     cy.get('mat-snack-bar-container').should('not.exist');
-    cy.window().then(win => { expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token'); });
+    cy.window().then(win => { expect(win.localStorage.getItem(activeLogin)).to.equal('session'); });
     cy.screenshot('F04-auth-data-recovered', { capture: 'viewport' });
   });
 
@@ -170,8 +162,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
       statusCode: 403, body: { message: 'Access level too low' }
     }).as('deniedSave');
     cy.visit('/', { onBeforeLoad(win) {
-      win.localStorage.setItem('auth_token', token(3600));
-      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+      win.localStorage.setItem(activeLogin, 'session');
     } });
     cy.wait('@authData');
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Recovered Workspace');
@@ -185,7 +176,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.get('input[formControlName="title"]').should('have.value', 'Pending notice');
     cy.get('textarea[formControlName="message"]').should('have.value', 'Pending text');
     cy.get('.re-authentication, .reauthentication-hint, .login-button').should('not.exist');
-    cy.window().then(win => { expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token'); });
+    cy.window().then(win => { expect(win.localStorage.getItem(activeLogin)).to.equal('session'); });
     cy.get('mat-snack-bar-container .mdc-snackbar__label').should('be.visible');
     cy.screenshot('F03-protected-save-403', { capture: 'viewport', disableTimersAndAnimations: false });
   });
@@ -195,10 +186,11 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.intercept('GET', '**/api/legal-notice', {
       body: { html: '<p>Datenschutz dieser Instanz</p>', isDefault: false, imprintUrl: 'https://example.org/impressum' }
     }).as('legalNotice');
-    cy.intercept('POST', '**/api/auth/refresh', request => {
-      expect(request.body.refresh_token).to.equal('retained-refresh-token');
+    cy.intercept('POST', '**/api/auth/session', request => {
+      expect(request.headers['x-previous-login']).to.equal('session');
+      if (available) request.alias = 'recoveredSession';
       request.reply(available ? {
-        body: { access_token: token(3600), refresh_token: 'rotated-refresh-token', token_type: 'Bearer', expires_in: 3600 }
+        body: browserSession('oidc-user')
       } : {
         statusCode: 503, body: { code: 'provider-unavailable', requestId: 'outage-request-123' }
       });
@@ -215,38 +207,38 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.contains('mat-dialog-actions button', 'Schließen').click();
     cy.get('mat-dialog-content').should('not.exist');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token');
+      expect(win.localStorage.getItem(activeLogin)).to.equal('session');
     });
     cy.then(() => { available = true; });
     cy.get('.auth-refresh-unavailable button').click();
-    cy.wait('@refresh').its('response.statusCode').should('eq', 200);
+    cy.wait('@recoveredSession').its('response.statusCode').should('eq', 200);
     cy.wait('@authData');
     cy.get('.auth-refresh-unavailable').should('not.exist');
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Recovered Workspace');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.equal('rotated-refresh-token');
+      expect(win.localStorage.getItem(activeLogin)).to.equal('session');
     });
   });
 
   it('shows a configuration failure without discarding the refresh session', () => {
-    cy.intercept('POST', '**/api/auth/refresh', {
+    cy.intercept('POST', '**/api/auth/session', {
       statusCode: 503, body: { code: 'configuration-error', requestId: 'configuration-request-123' }
     });
     visitWithRefreshSession();
     cy.get('.auth-refresh-unavailable').should('contain.text', 'Konfigurationsfehler');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token');
+      expect(win.localStorage.getItem(activeLogin)).to.equal('session');
     });
     cy.get('.reauthentication-hint').should('not.exist');
   });
 
   it('requires a new login for an invalid refresh session', () => {
-    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 401, body: { code: 'session-invalid' } });
+    cy.intercept('POST', '**/api/auth/session', { statusCode: 401, body: { code: 'session-invalid' } });
     visitWithRefreshSession();
     cy.get('.reauthentication-hint').should('be.visible');
     cy.get('.auth-refresh-unavailable').should('not.exist');
     cy.window().then(win => {
-      expect(win.localStorage.getItem('refresh_token')).to.equal(null);
+      expect(win.localStorage.getItem(activeLogin)).to.equal(null);
     });
   });
 
@@ -254,8 +246,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.intercept('GET', '**/api/auth-data*', { statusCode: 401, body: { message: 'Unauthorized', requestId: 'bootstrap-request-123' } });
     cy.visit('/', {
       onBeforeLoad(win) {
-        win.localStorage.setItem('auth_token', token(3600));
-        win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+        win.localStorage.setItem(activeLogin, 'session');
       }
     });
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Backend hat den Zugriff abgelehnt');
@@ -281,6 +272,13 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.then(() => expect(loginRequests).to.equal(0));
   });
 
+  it('explains an account conflict and does not accept a session', () => {
+    cy.intercept('POST', '**/api/auth/exchange', { statusCode: 409 });
+    cy.visit('/?auth_code=conflict');
+    cy.get('.auth-login-failed').should('contain.text', 'anderen Konto zugeordnet');
+    cy.window().then(win => expect(win.localStorage.getItem(activeLogin)).to.eq(null));
+  });
+
   it('shows a failed code exchange without redirecting back to the unavailable provider', () => {
     cy.intercept('POST', '**/api/auth/exchange', {
       statusCode: 503, body: { code: 'provider-unavailable' }, headers: { 'X-Request-Id': 'exchange-request' }
@@ -303,8 +301,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     }).as('jwksBootstrap');
     cy.visit('/', {
       onBeforeLoad(win) {
-        win.localStorage.setItem('auth_token', token(3600));
-        win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+        win.localStorage.setItem(activeLogin, 'session');
       }
     });
     cy.wait('@jwksBootstrap');
@@ -317,6 +314,6 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.contains('button', 'Erneut laden').click();
     cy.wait('@jwksBootstrap');
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Configured Workspace');
-    cy.window().then(win => expect(win.localStorage.getItem('refresh_token')).to.equal('retained-refresh-token'));
+    cy.window().then(win => expect(win.localStorage.getItem(activeLogin)).to.equal('session'));
   });
 });

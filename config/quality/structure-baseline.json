@@ -144,14 +144,6 @@
         }
       }
     },
-    "apps/backend/src/app/auth/auth.controller.ts": {
-      "file": {},
-      "functions": {
-        "class AuthController#1/method callback#1": {
-          "complexity": 25
-        }
-      }
-    },
     "apps/backend/src/app/auth/workspace-token.strategy.ts": {
       "file": {},
       "functions": {
@@ -795,7 +787,7 @@
     },
     "apps/frontend/src/app/coding/services/coding-job-backend.service.ts": {
       "file": {
-        "max-lines": 1111
+        "max-lines": 1105
       },
       "functions": {}
     },
@@ -817,13 +809,13 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1082
+        "max-lines": 1080
       },
       "functions": {}
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1227
+        "max-lines": 1215
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {

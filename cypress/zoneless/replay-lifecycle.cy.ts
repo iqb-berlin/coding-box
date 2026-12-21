@@ -372,9 +372,7 @@ describe('Replay responsibilities without Zone.js', () => {
       cy.spy(win, 'fetch').as('oldTabFetch');
       const sibling = win.document.createElement('iframe');
       win.document.body.appendChild(sibling);
-      const claims = { sub: 'next-user', exp: Math.floor(Date.now() / 1000) + 3600 };
-      sibling.contentWindow!.localStorage.setItem('auth_token', `header.${Cypress.Buffer.from(JSON.stringify(claims)).toString('base64')}.signature`);
-      sibling.contentWindow!.localStorage.setItem('refresh_token', 'next-session');
+      sibling.contentWindow!.localStorage.setItem('coding-box-active-login', 'next-user');
       sibling.remove();
     });
     cy.get('.workspace-list').should('contain.text', 'Next workspace');
@@ -388,7 +386,7 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {
       onBeforeLoad(win) {
         win.sessionStorage.setItem('coding-box-session-recovery:replay-active-coding-state', JSON.stringify({
-          key: 'replay-active-coding-state', version: 1, createdAt: Date.now(), expiresAt: Date.now() + 60000,
+          key: 'replay-active-coding-state', version: 1, ownerId: JSON.stringify(['https://issuer.example', 'e2e-user']), createdAt: Date.now(), expiresAt: Date.now() + 60000,
           data: { workspaceId: 5, codingJobId: 77, mode: 'coding', currentUnitIndex: 1,
             testPerson: 'personA@code@booklet', unitId: 'UNIT', page: '1', originResponseId: null,
             coding: { codingJobId: 77, currentVariableId: 'VAR2', selectedCodes: [], pendingSelections: [],

@@ -49,7 +49,7 @@ describe('AccountSecurityService', () => {
 
   it('ends only a listed other session using the same bearer token', async () => {
     request.mockImplementationOnce(sessionsResponse).mockReturnValueOnce(of({}));
-    await service.endSession(authorization, 'other');
+    await expect(service.endSession(authorization, 'other')).resolves.toBe(true);
     expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
       method: 'DELETE',
       url: 'http://keycloak:8080/realms/users/account/sessions/other',
@@ -60,7 +60,7 @@ describe('AccountSecurityService', () => {
   it('preserves the current session and ignores sessions outside the list', async () => {
     request.mockImplementation(sessionsResponse);
     await expect(service.endSession(authorization, 'here')).rejects.toThrow(ForbiddenException);
-    await service.endSession(authorization, 'absent');
+    await expect(service.endSession(authorization, 'absent')).resolves.toBe(false);
     expect(request.mock.calls.every(([config]) => config.method === 'GET')).toBe(true);
   });
 

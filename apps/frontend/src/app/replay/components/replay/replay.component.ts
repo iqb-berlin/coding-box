@@ -15,7 +15,6 @@ import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
   of, Subject, Subscription, catchError, debounceTime, map, merge
 } from 'rxjs';
-import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
@@ -845,21 +844,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private getWorkspaceIdFromToken(): number | null {
-    const candidateTokens = [this.authToken, localStorage.getItem('auth_token')]
-      .filter((token): token is string => !!token);
-
-    for (const token of candidateTokens) {
-      try {
-        const decoded: JwtPayload & { workspace: string } = jwtDecode(token);
-        const workspaceId = Number(decoded?.workspace);
-        if (workspaceId) {
-          return workspaceId;
-        }
-      } catch (error) {
-        continue;
-      }
-    }
-
+    const workspaceId = this.replayAuth.workspaceFromToken(this.authToken);
+    if (workspaceId) return workspaceId;
     return this.workspaceId() || null;
   }
 

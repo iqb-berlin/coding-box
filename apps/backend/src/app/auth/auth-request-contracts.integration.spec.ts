@@ -6,7 +6,7 @@ import { HttpService } from '@nestjs/axios';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { of, throwError } from 'rxjs';
 import { AuthController } from './auth.controller';
-import { AuthService } from './service/auth.service';
+import { BrowserSessionService } from './service/browser-session.service';
 import { OidcAuthService } from './service/oidc-auth.service';
 import { OAuth2ClientCredentialsService } from './service/oauth2-client-credentials.service';
 import { createRequestValidationPipe } from '../http/request-validation';
@@ -33,7 +33,7 @@ describe('Auth request contracts over HTTP', () => {
       controllers: [AuthController],
       providers: [
         OAuth2ClientCredentialsService,
-        { provide: AuthService, useValue: {} },
+        { provide: BrowserSessionService, useValue: { open: jest.fn().mockResolvedValue({ revision: 'new' }) } },
         { provide: OidcAuthService, useValue: oidc },
         { provide: HttpService, useValue: http },
         {
@@ -73,7 +73,9 @@ describe('Auth request contracts over HTTP', () => {
   function post(route: string, body?: unknown): Promise<Response> {
     return fetch(`${url}/auth/${route}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Request-Id': 'auth-contract-probe' },
+      headers: {
+        'Content-Type': 'application/json', 'X-Request-Id': 'auth-contract-probe', 'X-Coding-Box-Browser': '1', 'Sec-Fetch-Site': 'same-origin'
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
   }

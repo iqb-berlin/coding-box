@@ -67,20 +67,20 @@ describe('CodingJobBackendService', () => {
     const url = `${mockServerUrl}admin/workspace/5/coding/export/job/export-1`;
     service.getExportJobStatus(5, 'export-1').subscribe();
     const status = httpMock.expectOne({ method: 'GET', url });
-    expect(status.request.headers.get('Authorization')).toBe('Bearer mock-token');
+    expect(status.request.headers.get('Authorization')).toBeNull();
     status.flush({ status: 'processing', progress: 30 });
     jest.mocked(localStorage.getItem).mockReturnValue('updated');
 
     service.cancelExportJob(5, 'export-1').subscribe();
     const cancel = httpMock.expectOne({ method: 'POST', url: `${url}/cancel` });
     expect(cancel.request.body).toEqual({});
-    expect(cancel.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(cancel.request.headers.get('Authorization')).toBeNull();
     cancel.flush({ success: true, message: 'requested' });
 
     service.downloadExportFile(5, 'export-1').subscribe();
     const download = httpMock.expectOne({ method: 'GET', url: `${url}/download` });
     expect(download.request.responseType).toBe('blob');
-    expect(download.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(download.request.headers.get('Authorization')).toBeNull();
     download.flush(new Blob());
 
     const prepared = firstValueFrom(service.prepareResultsCsvDownload(5, 'export-1'));
@@ -91,7 +91,7 @@ describe('CodingJobBackendService', () => {
 
     service.deleteExportJob(5, 'export-1').subscribe();
     const deletion = httpMock.expectOne({ method: 'DELETE', url });
-    expect(deletion.request.headers.get('Authorization')).toBe('Bearer updated');
+    expect(deletion.request.headers.get('Authorization')).toBeNull();
     deletion.flush({ success: true, message: 'deleted' });
   });
 
@@ -132,9 +132,9 @@ describe('CodingJobBackendService', () => {
     });
 
     it('attaches the current token for the accepted user to keepalive job updates synchronously', () => {
-      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
-      const token = tokenFor('owner');
+      const token = 'login-revision';
       jest.mocked(localStorage.getItem).mockReturnValue(token);
+      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
       service.updateCodingJobKeepalive(1, 2, 'active');
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -143,7 +143,8 @@ describe('CodingJobBackendService', () => {
           method: 'PUT',
           keepalive: true,
           headers: {
-            Authorization: `Bearer ${token}`,
+            'X-Coding-Box-Browser': '1',
+            'X-Coding-Box-Revision': token,
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({ status: 'active' })
@@ -504,7 +505,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('POST');
       expect(req.request.body).toEqual({});
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush({
         success: true,
         jobsCreated: 3,
@@ -539,7 +540,7 @@ describe('CodingJobBackendService', () => {
         `${mockServerUrl}admin/workspace/1/coding/job-definitions/42/create-job-preview`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush({
         distribution: { 'Unit::Var': { Ada: 1 } },
         distributionByCoderId: { 'Unit::Var': { 1: 1 } },
@@ -581,7 +582,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
+      expect(req.request.headers.get('Authorization')).toBeNull();
       req.flush(mockBlob);
     });
 

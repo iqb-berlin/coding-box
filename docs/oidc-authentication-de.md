@@ -11,10 +11,10 @@ Prüfumfänge aus #564, #565 und #1018 bleiben bestehen.
 ## 1. Einführung
 
 Kodierbox verwendet den Authorization-Code-Flow mit PKCE. Der Browser meldet sich
-beim Provider an; das Backend tauscht dessen Authorization Code gegen Tokens und
-ruft Userinfo ab. Im Redirect zur Anwendung steht ausschließlich ein kurzlebiger,
-browsergebundener Einmalcode `auth_code`, kein Access-/Refresh-Token.
-Der initiierende Browser löst ihn mit `POST /api/auth/exchange` ein.
+beim Provider an. Das Backend tauscht den Code beim Provider ein und leitet mit einem
+kurzlebigen, browsergebundenen Einmalcode `auth_code` zur Anwendung zurück.
+Der Browser löst ihn mit `POST /api/auth/exchange` ein.
+Vor dem Update die [Migration von Konten und Rechten](oidc-browser-sessions-de.md) vorbereiten.
 
 Die derzeit belegte Provider-Integration ist Keycloak. Konfigurierbare OIDC-Endpunkte
 bedeuten keine ungeprüfte Kompatibilitätszusage für alle OIDC-Provider; Voraussetzungen
@@ -253,10 +253,13 @@ Alle folgenden Routen enthalten den globalen Backend-Präfix `/api`:
 | Route | Vertrag |
 | --- | --- |
 | `GET /api/auth/login` | Erfordert `browser_challenge` (43 Zeichen Base64url-SHA256), optionales erlaubtes Anwendungsziel `redirect_uri`; erzeugt serverseitiges PKCE und Redirect. „Mein Konto“ nutzt zusätzlich `account_action` für `UPDATE_PROFILE`, `UPDATE_PASSWORD` oder `CONFIGURE_TOTP`. Der Backend-Redirect übergibt die Auswahl als `kc_action` an Keycloak. |
-| `GET /api/auth/callback` | Provider-`code`/`state`; konsumiert PKCE, tauscht Code, ruft Userinfo, speichert Identität; Redirect mit `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; liefert Tokens nur an den passenden initiierenden Browser, einmalig. Bei einer Kontoaktion enthält die Antwort optional `accountActionResult` mit der angeforderten Aktion und dem von Keycloak gemeldeten Status `success`, `cancelled` oder `error`. |
-| `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; erneuert Provider-Tokens, liefert 401 bei ungültiger Sitzung bzw. 503 bei Provider-/Konfigurationsfehler. |
-| `POST /api/auth/logout` | Refresh-Token im Body; versucht Provider-Logout. Lokales Logout bleibt auch bei Providerfehler möglich. |
+| `GET /api/auth/callback` | Löst den Provider-Code mit PKCE ein und leitet mit `auth_code` weiter. |
+| `POST /api/auth/exchange` | Prüft `code` und `browser_verifier`, setzt das Sitzungscookie und liefert `profile`, `revision` und ggf. `accountActionResult` mit der angeforderten Aktion und dem Keycloak-Status `success`, `cancelled` oder `error`. |
+| `POST /api/auth/session` | Prüft die Sitzung und erneuert bei Bedarf die persönlichen Tokens im Backend. |
+| `DELETE /api/auth/session` | Beendet die inaktive Anwendungssitzung. |
+| `POST /api/auth/session/logout` | Beendet die Anwendungssitzung. `providerLogout` gibt an, ob Keycloak die Abmeldung bestätigt hat. |
+| `DELETE /api/admin/users/:userId/sessions` | Die Systemadministration widerruft alle bisherigen Anwendungssitzungen eines Kontos. |
+| `POST /api/auth/refresh`, `POST /api/auth/logout` | API-Clients mit eigenem `refresh_token` im Body. Die Weboberfläche nutzt die Sitzungsrouten. |
 | `GET /api/auth/profile` | Leitet an das gesondert konfigurierte Accountmanagement weiter. |
 | `GET /api/auth/account-security` | Eigene OTP-Geräte und Sitzungen aus der Keycloak Account API. Das Benutzertoken benötigt die Audience `account` und die passenden Kontorollen. |
 | `DELETE /api/auth/account-security/sessions/:id` | Meldet eine andere eigene Sitzung ab. Authenticatoren werden über die bestätigte Keycloak-Aktion `delete_credential` entfernt. |
@@ -274,12 +277,13 @@ Testcenter-Anbindung und verwaltet diese OIDC-Sitzung nicht.
 
 - Browser-Verifier im `sessionStorage` unter `oidc_login_verifier`; nach erfolgreichem
   Exchange entfernen. Die Bindung ist deshalb an den initiierenden Browser-Tab gebunden.
-- Access-, ID- und Refresh-Token im `localStorage` unter `auth_token`, `id_token`,
-  `refresh_token`. Das ist die Implementierung, keine HttpOnly-Cookie-Speicherung.
-  Bei Logout werden diese Werte entfernt. Tokenwerte nicht in Tickets/HARs ausgeben.
-- `getValidToken()` erneuert fehlende oder bald ablaufende Access-Tokens; parallele
-  Refreshes werden für dieselbe Sitzung zusammengeführt. Alte Antworten dürfen keine
-  neue Sitzung oder eine andere Person überschreiben.
+- Alte persönliche Tokens werden aus `localStorage` und `sessionStorage` entfernt.
+  Die öffentliche Anmeldegeneration dient dem Tab-Abgleich. Die geheime Kennung
+  steht ausschließlich im Cookie mit `Secure`, `HttpOnly` und `SameSite=Lax`.
+- `getValidSession()` bündelt gleichzeitige Prüfungen. Die API erwartet dieselbe
+  Origin und `X-Coding-Box-Browser: 1`. Geschützte Aufrufe senden die Generation
+  über `X-Coding-Box-Revision`, Sitzungsaufrufe über `X-Previous-Login`.
+  Ausdrückliche Workspace- und Replay-Bearer haben Vorrang.
 - Echte Sitzungsfehler fordern eine erneute Anmeldung an. Vorübergehende Provider-
   oder Konfigurationsfehler erhalten Sitzung und Wiederherstellungsentwurf.
 
@@ -296,13 +300,10 @@ Testcenter-Anbindung und verwaltet diese OIDC-Sitzung nicht.
 6. Frontend sendet Code und Browser-Verifier an `/api/auth/exchange`. Der Cacheeintrag
    wird nur bei passender Challenge atomar konsumiert. Falscher Browser, abgelaufener
    oder erneut verwendeter Code ergibt 401.
-7. Frontend speichert Tokens und verwendet den Access-Token als Bearer. Das Backend
-   prüft RS256/JWKS, Ablauf, exakten Issuer, Client (`azp` oder `aud`) und `sub`.
-   Es ordnet die lokale Identität über Provider-Issuer und Subject zu.
-
-Es gibt keine dauerhafte Refresh-Token-Tabelle im Anwendungsbackend. Redis enthält
-hier kurzlebige PKCE-/Exchange-Zustände einschließlich des temporären Tokensatzes;
-Provider-Sitzung und Browser-Token-Speicherung sind davon getrennt.
+7. Das Backend prüft RS256/JWKS, Laufzeit, Aussteller, Client (`azp` oder `aud`)
+   und `sub`. Es ordnet das lokale Konto zu und verwaltet die Zugangsdaten bis
+   zu acht Stunden in Redis. Erneuerungen verschieben diese Grenze nicht.
+   Ein Verlust der Redis-Daten erfordert eine neue Anmeldung.
 
 ### 3.4 Integration mit anderen Services
 
@@ -329,10 +330,9 @@ benötigt einen passenden Account-/Claim-Vertrag.
 
 ### 4.3 Logout
 
-Das explizite Logout entfernt lokale Tokens und versucht die Provider-Sitzung über
-das Refresh-Token zu beenden. Ein fehlgeschlagener Provider-Aufruf ist kein Nachweis
-für einen serverseitigen globalen Sitzungswiderruf. Andere Tabs/Sitzungen und bereits
-signierte Access-Tokens sind entsprechend ihrem eigenen Zustand zu behandeln.
+Abmelden beendet die Anwendungssitzung für alle Tabs. Scheitert die Bestätigung
+von Keycloak, erscheint ein Hinweis. Weitere Sitzungen lassen sich über
+„Mein Konto“ verwalten. Neue Anmeldungen lassen sich beim Anbieter sperren.
 
 ### 4.4 Fehlerbehebung für Benutzer
 
@@ -483,10 +483,10 @@ Provider-Abgrenzung separat. Für den aktuellen Backend-Bearer-Pfad gelten:
 - JWT-Access-Token, RS256 und erreichbare JWKS mit passendem Schlüssel; opaque Tokens
   oder andere Signaturalgorithmen sind durch diesen Pfad nicht unterstützt.
 - Exakter `iss`, nichtleeres `sub` sowie passendes `azp` **oder** ein `aud`, das
-  `OAUTH2_CLIENT_ID` enthält. `preferred_username` wird genutzt, sonst `sub`.
-- Callback/Userinfo verwendet `sub`, `preferred_username` sowie optional
-  `given_name`, `family_name`, `email`; diese Claims für einen anderen Provider
-  gezielt abgleichen. Admin-Rolle/Frontend-Rollen erwarten `realm_access.roles`.
+  `OAUTH2_CLIENT_ID` enthält. Das Zugriffstoken enthält `iat` und `exp`.
+- Neue Konten benötigen `preferred_username`. Bei bestehenden Konten bleibt der
+  bisherige Name erhalten, falls der Claim fehlt. Für die Sitzungskontrolle muss
+  Userinfo dasselbe `sub` liefern.
 - Der Account-Aufruf verwendet `referrer`/`referrer_uri`; das ist eine verbleibende
   Keycloak-Annahme. Profilverwaltung und Claim-Mapping anderer Provider benötigen
   eine konkrete Anpassung bzw. passende Konfiguration.
@@ -500,35 +500,22 @@ bloß den Austausch einer Basis-URL.
 
 #### Konkreter Claim- und Providervertrag (#570)
 
-Die drei aktiven Verbraucher lesen Claims aus unterschiedlichen Antworten:
-
 | Verbraucher | Quelle und benötigte Zuordnung |
 | --- | --- |
-| Backend-Callback | Userinfo mit nichtleerem `sub`; `preferred_username` wird an die lokale Benutzeranlage weitergegeben, optionale Namen/E-Mail ebenfalls. `realm_access.roles` mit `admin` setzt die Admininformation dieses Aufrufs. Der konfigurierte Issuer wird als Herkunft gespeichert. |
-| Backend-Bearer | RS256-Access-JWT über konfigurierte JWKS; exakter Issuer und passendes `azp` oder `aud`. `sub` ist erforderlich, ein fehlender/leerer `preferred_username` fällt hier auf `sub` zurück. Namen/E-Mail und `realm_access.roles` werden aus dem Access-Token gelesen. |
-| Frontend | Profilfelder und `realm_access.roles` werden aus dem gespeicherten Access-Token dekodiert. Claims ausschließlich im ID-Token oder in Userinfo füllen diesen Pfad nicht. Das Frontend ersetzt keine serverseitige Berechtigungsprüfung. |
+| Backend bei Login, Erneuerung und Bearer-Zugriff | Signiertes Zugriffstoken mit `iss`, `sub`, Client und Laufzeit. Optionale Profildaten sind `given_name`, `family_name` und `email`. |
+| Benutzerimport | Verwendet dieselbe Zuordnung aus Aussteller und Subjekt. Er erteilt keine lokalen Adminrechte. |
+| Frontend | Erhält Profil und wirksame Adminrolle vom Server. Das Backend prüft die Berechtigungen bei der jeweiligen Aktion. |
 
-Für einen anderen Provider deshalb Rollen und Profilfelder gezielt in **Userinfo
-und Access-Token** konfigurieren beziehungsweise die jeweiligen Verbraucher
-anpassen. Für den vorgesehenen Callback einen stabilen, nichtleeren
-`preferred_username` bereitstellen; dort gibt es den oben genannten
-Bearer-Fallback auf `sub` nicht. `realm_access.roles` muss ein Array von
-Rollenbezeichnungen sein, die Adminrolle heißt exakt `admin`.
-Es gibt keinen allgemeinen konfigurierbaren Claim-Mapper; Claims wie
-`groups`, ein oberstes `roles` oder `resource_access` werden nicht automatisch in
-`realm_access.roles` übersetzt. Eine neue Provideranbindung muss die lokale
-Identität und die erwarteten Rollen über alle drei Pfade konsistent halten.
+Die [Kontozuordnung](../apps/backend/src/app/database/services/users/provider-account.ts)
+behält bei einer Umbenennung die lokale ID, Arbeitsbereiche und Kodieraufträge.
+Bei einem bereits anderweitig vergebenen Namen wird die Anmeldung mit HTTP 409
+abgewiesen. Vor einem Ausstellerwechsel die [Vorschau und bestätigte Zuordnung](oidc-browser-sessions-de.md) verwenden.
 
-Die [lokale Benutzerzuordnung](../apps/backend/src/app/database/services/users/users.service.ts)
-sucht sowohl nach Issuer/Subject als auch nach dem Benutzernamen. Ein Treffer
-über denselben Benutzernamen kann die gespeicherte Issuer-/Subject-Zuordnung
-aktualisieren. Ein Providerwechsel schafft daher keine getrennten Benutzer allein
-durch eine andere Issuer-URL. Bestehendes lokales `isAdmin` bleibt bei der
-Benutzersynchronisierung erhalten (`bisheriges isAdmin` oder neuer Admin-Claim);
-ein fehlender Admin-Claim entzieht dieses lokale Recht nicht automatisch.
-Benutzerzuordnung, lokale Adminrechte, Workspace-Mitgliedschaft und Jobzuweisungen
-bei einer geplanten Umstellung gesondert prüfen; keine bestehenden Konten oder
-Rechte als Testabkürzung ändern.
+Die Rolle `admin` in `realm_access.roles` gilt maximal fünf Minuten ab Ausstellung
+des Zugriffstokens. Ein neuer bestätigter Rollenstand ohne diese Rolle entzieht
+die übernommene Berechtigung. Explizite lokale Rechte bleiben erhalten.
+`groups`, `roles` auf oberster Ebene und `resource_access` werden nicht automatisch
+in Realm-Rollen übersetzt.
 
 Weitere konkrete Protokollgrenzen des aktiven
 [OIDC-Dienstes](../apps/backend/src/app/auth/service/oidc-auth.service.ts):
@@ -582,6 +569,11 @@ betreiben; interne Backend-Adressen und deren Vertrauens-/Netzgrenzen ausdrückl
 festlegen. HTTP-Beispiele gelten für das isolierte lokale Entwicklungsnetz.
 
 ## 7. Migrationsleitfaden
+
+**Vor der Freigabe** alle bisherigen Adminrechte mit der
+[Kontenmigration](oidc-browser-sessions-de.md) prüfen und entscheiden. Bis zur
+Entscheidung bleiben diese lokalen Rechte ausgesetzt. Die Oberfläche benötigt
+HTTPS und den gemeinsamen Ursprung mit der API. Alle Benutzer melden sich neu an.
 
 Die [Anleitung für Upgrade und Rücknahme](auth-upgrade-and-restore.md)
 beschreibt die Sicherung und die manuelle OIDC-Umstellung vor dem Update.

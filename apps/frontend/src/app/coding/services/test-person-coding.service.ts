@@ -21,6 +21,7 @@ import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../..
 import { readCodingPreview } from './coding-import-stream';
 import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
+import { browserSessionHeaders } from '../../core/services/browser-login';
 import { SERVER_URL } from '../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../../core/interceptors/http-error-context';
 import { AuthService } from '../../core/services/auth.service';
@@ -202,11 +203,7 @@ export class TestPersonCodingService {
   testResultsChanged$ = this.testResultsChangedSubject.asObservable();
 
   get authHeader() {
-    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
-  }
-
-  private async getValidAuthToken(): Promise<string | undefined> {
-    return this.authService.getValidToken();
+    return {};
   }
 
   private hasJobId(jobId: string | null | undefined): jobId is string {
@@ -719,7 +716,7 @@ export class TestPersonCodingService {
     signal: AbortSignal
   ): Promise<ExternalCodingImportResultDto | undefined> {
     try {
-      const token = await this.getValidAuthToken();
+      const token = await this.authService.getValidSession();
       if (signal.aborted) return undefined;
       const response = await fetch(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/external-coding-import/stream`, {
@@ -727,7 +724,7 @@ export class TestPersonCodingService {
           signal,
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {})
+            ...(token ? browserSessionHeaders(token) : {})
           },
           body: JSON.stringify(data)
         }

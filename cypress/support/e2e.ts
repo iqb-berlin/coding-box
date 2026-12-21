@@ -1,3 +1,5 @@
+import { activeLogin, stubSession } from '../support/browser-session';
+
 interface WorkspaceStubOptions {
   workspaceId: number;
   userId?: number;
@@ -7,42 +9,13 @@ interface WorkspaceStubOptions {
   accessLevel?: number;
 }
 
-const createToken = (nonce: string, identity: string, roles: string[]): string => {
-  const now = Math.floor(Date.now() / 1000);
-  const encode = (value: object) =>
-    Cypress.Buffer.from(JSON.stringify(value))
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-  return [
-    encode({ alg: 'none', typ: 'JWT' }),
-    encode({
-      sub: identity,
-      nonce,
-      iat: now,
-      exp: now + 3600,
-      session_state: 'e2e-session',
-      realm_access: { roles }
-    }),
-    'e2e'
-  ].join('.');
-};
-
 Cypress.Commands.add(
   'mockKeycloakAuthentication',
   (identity = 'e2e-user', roles = ['admin']) => {
-    const token = createToken('', identity, roles);
-    // Keep existing workflow fixtures authenticated through the backend OIDC session.
     cy.on('window:before:load', win => {
-      win.localStorage.setItem('auth_token', token);
-      win.localStorage.setItem('refresh_token', token);
-      win.localStorage.setItem('id_token', token);
+      win.localStorage.setItem(activeLogin, identity);
     });
-    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } });
-    cy.intercept('POST', '**/api/auth/refresh', {
-      body: { access_token: token, refresh_token: token, expires_in: 3600, token_type: 'Bearer' }
-    });
+    stubSession(identity, { realm_access: { roles } });
   }
 );
 

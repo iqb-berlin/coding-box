@@ -14,6 +14,7 @@ import {
   throwError,
   timer
 } from 'rxjs';
+import { ACTIVE_LOGIN, recoveryOwner } from './browser-login';
 import { DecodedToken } from './auth.models';
 import { AppLogoDto } from '../../../../../../api-dto/app-logo-dto';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
@@ -226,7 +227,7 @@ export class AppService {
     this.invalidatePendingAuthDataRefreshes();
     const generation = this.authDataSessionGeneration;
     this.setAuthBootstrapStatus('backend-login-running');
-    this.sessionRecoveryService.setOwnerId(identity);
+    this.sessionRecoveryService.setOwnerId(recoveryOwner(this.loggedUser) ?? identity);
 
     return this.getAuthDataWithRetry(identity)
       .pipe(
@@ -267,7 +268,7 @@ export class AppService {
       identity === this.loggedUser?.sub;
 
     this.setAuthBootstrapStatus('backend-login-running');
-    this.sessionRecoveryService.setOwnerId(identity);
+    this.sessionRecoveryService.setOwnerId(recoveryOwner(this.loggedUser) ?? identity);
     return this.getAuthDataWithRetry(identity)
       .pipe(
         map(authData => {
@@ -445,7 +446,7 @@ export class AppService {
   }
 
   hasStoredAuthToken(): boolean {
-    return !!localStorage.getItem('auth_token');
+    return !!localStorage.getItem(ACTIVE_LOGIN);
   }
 
   isBackendLoginRunning(): boolean {
@@ -469,7 +470,7 @@ export class AppService {
 
   private readonly authDataFailureStatusState = signal<number | null>(null);
   private readonly authDataFailureCodeState = signal<AuthErrorCode | null>(null);
-  private readonly loginFailureState = signal<{ code: AuthErrorCode; requestId: string } | null>(null);
+  private readonly loginFailureState = signal<{ code: AuthErrorCode | 'account-conflict'; requestId: string } | null>(null);
   private readonly authProviderFailureState = signal<{ code: Exclude<AuthErrorCode, 'session-invalid'>; requestId: string } | null>(null);
 
   get authProviderFailure(): { code: Exclude<AuthErrorCode, 'session-invalid'>; requestId: string } | null {
@@ -489,13 +490,13 @@ export class AppService {
     return this.authDataFailureCodeState();
   }
 
-  get loginFailure(): { code: AuthErrorCode; requestId: string } | null {
+  get loginFailure(): { code: AuthErrorCode | 'account-conflict'; requestId: string } | null {
     return this.loginFailureState();
   }
 
   markLoginFailed(code: unknown, requestId?: unknown): void {
     this.loginFailureState.set({
-      code: this.normalizeAuthErrorCode(code) || 'session-invalid',
+      code: code === 'account-conflict' ? code : this.normalizeAuthErrorCode(code) || 'session-invalid',
       requestId: this.normalizeAuthRequestId(requestId)
     });
   }
@@ -565,6 +566,7 @@ export class AppService {
     this.authProviderFailureState.set(null);
     this.invalidatePendingAuthDataRefreshes();
     if (!options.preserveStoredTokens) {
+      localStorage.removeItem(ACTIVE_LOGIN);
       localStorage.removeItem('auth_token');
       localStorage.removeItem('id_token');
       localStorage.removeItem('refresh_token');
@@ -596,7 +598,7 @@ export class AppService {
       return;
     }
     const normalizedReturnUrl = this.normalizeInternalRoute(returnUrl) || this.reAuthenticationReturnUrl;
-    const recoveryOwnerId = this.loggedUser?.sub;
+    const recoveryOwnerId = recoveryOwner(this.loggedUser);
     if (recoveryOwnerId) {
       this.sessionRecoveryService.setOwnerId(recoveryOwnerId);
     }

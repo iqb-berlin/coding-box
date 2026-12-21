@@ -6,7 +6,7 @@ import { HttpService } from '@nestjs/axios';
 import { AddressInfo } from 'net';
 import { of, throwError } from 'rxjs';
 import { AuthController } from './auth.controller';
-import { AuthService } from './service/auth.service';
+import { BrowserSessionService } from './service/browser-session.service';
 import { OidcAuthService } from './service/oidc-auth.service';
 import { OAuth2ClientCredentialsService } from './service/oauth2-client-credentials.service';
 import { CacheService } from '../cache/cache.service';
@@ -27,7 +27,7 @@ describe('Auth refresh HTTP contract', () => {
       controllers: [AuthController],
       providers: [
         OidcAuthService,
-        { provide: AuthService, useValue: {} },
+        { provide: BrowserSessionService, useValue: { open: jest.fn().mockResolvedValue({ revision: 'new' }) } },
         { provide: OAuth2ClientCredentialsService, useValue: {} },
         { provide: CacheService, useValue: {} },
         { provide: HttpService, useValue: { post } },

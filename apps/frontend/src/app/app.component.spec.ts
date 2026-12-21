@@ -25,11 +25,11 @@ describe('AppComponent', () => {
     authenticationRecovered$: Subject<void>;
     exchangeLoginCode: jest.Mock;
     discardSupersededLogin: jest.Mock;
-    hasValidToken: jest.Mock;
-    getValidToken: jest.Mock;
+    hasValidSession: jest.Mock;
+    getValidSession: jest.Mock;
     isLoggedIn: jest.Mock;
     getLoggedUser: jest.Mock;
-    getToken: jest.Mock;
+    getLoginRevision: jest.Mock;
     getRoles: jest.Mock;
   };
   let appService: {
@@ -66,17 +66,17 @@ describe('AppComponent', () => {
     authService = {
       authenticationRecovered$: new Subject<void>(),
       discardSupersededLogin: jest.fn().mockReturnValue(false),
-      hasValidToken: jest.fn().mockReturnValue(false),
+      hasValidSession: jest.fn().mockReturnValue(false),
       exchangeLoginCode: jest.fn().mockReturnValue(of({
-        access_token: 'access-token',
+        revision: 'access-token',
         token_type: 'Bearer',
         expires_in: 300,
         id_token: 'id-token',
         refresh_token: 'refresh-token'
       })),
-      getValidToken: jest.fn().mockResolvedValue('access-token'),
+      getValidSession: jest.fn().mockResolvedValue('access-token'),
       isLoggedIn: jest.fn().mockReturnValue(true),
-      getToken: jest.fn().mockReturnValue('access-token'),
+      getLoginRevision: jest.fn().mockReturnValue('access-token'),
       getLoggedUser: jest.fn().mockReturnValue({ sub: 'oidc-user-id', preferred_username: 'tester' }),
       getRoles: jest.fn().mockReturnValue([])
     };
@@ -196,7 +196,7 @@ describe('AppComponent', () => {
     ['UPDATE_PROFILE', 'cancelled', 'Änderung abgebrochen.']
   ])('announces %s %s once after bootstrap', async (action, status, message) => {
     window.history.replaceState(null, '', '/?auth_code=once#/workspace-admin/2/test-results');
-    authService.exchangeLoginCode.mockReturnValue(of({ access_token: 'access-token', accountActionResult: { action, status } }));
+    authService.exchangeLoginCode.mockReturnValue(of({ revision: 'access-token', accountActionResult: { action, status } }));
     await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
     await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
     const snackbar = TestBed.inject(MatSnackBar);
@@ -210,7 +210,7 @@ describe('AppComponent', () => {
     jest.spyOn(TestBed.inject(TranslateLoader), 'getTranslation').mockReturnValue(catalog.asObservable());
     TestBed.inject(TranslateService).reloadLang('de');
     authService.exchangeLoginCode.mockReturnValue(of({
-      access_token: 'access-token', accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' }
+      revision: 'access-token', accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' }
     }));
     const snackbar = TestBed.inject(MatSnackBar);
     await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
@@ -292,7 +292,7 @@ describe('AppComponent', () => {
   it('silently discards a callback cancelled by logout without following its return URL', async () => {
     window.history.replaceState(null, '', '/?auth_code=old#/home?returnUrl=%2Fcoding');
     authService.exchangeLoginCode.mockReturnValue(throwError(() => new AuthRequestCancelledError()));
-    authService.getValidToken.mockResolvedValue(undefined);
+    authService.getValidSession.mockResolvedValue(undefined);
 
     await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
 
@@ -314,8 +314,8 @@ describe('AppComponent', () => {
   });
 
   it('loads the identity renewed by another tab before starting the router', async () => {
-    authService.getValidToken.mockResolvedValue(undefined);
-    authService.hasValidToken.mockReturnValue(true);
+    authService.getValidSession.mockResolvedValue(undefined);
+    authService.hasValidSession.mockReturnValue(true);
     const authData = new Subject<boolean>();
     appService.loadAuthenticatedUser.mockReturnValue(authData);
     const component = TestBed.runInInjectionContext(() => new AppComponent());
@@ -349,7 +349,7 @@ describe('AppComponent', () => {
   });
 
   it('keeps bootstrap recoverable after an unavailable refresh and loads auth data after retry', async () => {
-    authService.getValidToken.mockRejectedValue(new AuthRefreshUnavailableError());
+    authService.getValidSession.mockRejectedValue(new AuthRefreshUnavailableError());
     const fixture = TestBed.createComponent(AppComponent);
     await expect(fixture.componentInstance.ngOnInit()).resolves.toBeUndefined();
     expect(appService.setAuthBootstrapStatus).toHaveBeenCalledWith('refresh-unavailable');

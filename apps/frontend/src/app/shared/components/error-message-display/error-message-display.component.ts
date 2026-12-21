@@ -68,14 +68,14 @@ export class ErrorMessageDisplayComponent {
 
   async handleExtendSession(): Promise<void> {
     const generation = this.authService.getSessionGeneration();
-    const refreshToken = this.authService.getRefreshToken();
+    const refreshToken = this.authService.getLoginRevision();
     const requireCurrentSessionReauthentication = () => {
-      if (generation === this.authService.getSessionGeneration() && refreshToken === this.authService.getRefreshToken()) {
+      if (generation === this.authService.getSessionGeneration() && refreshToken === this.authService.getLoginRevision()) {
         this.appService.requireReAuthentication(this.router.url);
       }
     };
     try {
-      const token = await this.authService.getValidToken(-1);
+      const token = await this.authService.getValidSession(-1);
       if (!token) {
         requireCurrentSessionReauthentication();
         return;
@@ -92,7 +92,7 @@ export class ErrorMessageDisplayComponent {
     const refreshRecoveryPending = this.authService.refreshFailure() !== null;
     this.retryingAuthentication.set(true);
     try {
-      const token = await this.authService.getValidToken();
+      const token = await this.authService.getValidSession();
       if (!token && refreshRecoveryPending && this.appService.needsReAuthentication) {
         await this.router.navigateByUrl('/home', { replaceUrl: true });
       } else if (token && generation === this.authService.getSessionGeneration()) {

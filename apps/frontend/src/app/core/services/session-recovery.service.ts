@@ -136,7 +136,7 @@ export class SessionRecoveryService {
       if (draft.ownerId && !this.ownerId) {
         return null;
       }
-      if (draft.ownerId && this.ownerId && draft.ownerId !== this.ownerId) {
+      if (this.ownerId && draft.ownerId !== this.ownerId) {
         this.clearDraft(key);
         return null;
       }

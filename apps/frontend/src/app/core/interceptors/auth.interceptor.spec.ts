@@ -42,10 +42,9 @@ describe('authInterceptor', () => {
       reAuthenticationReturnUrl: undefined
     } as unknown as jest.Mocked<AppService>;
     authService = {
-      getToken: jest.fn().mockReturnValue('keycloak-token'),
-      getRefreshToken: jest.fn().mockReturnValue(null),
+      getLoginRevision: jest.fn().mockReturnValue('keycloak-token'),
       getSessionGeneration: jest.fn().mockReturnValue(0),
-      getValidToken: jest.fn().mockResolvedValue('keycloak-token')
+      getValidSession: jest.fn().mockResolvedValue('keycloak-token')
     } as unknown as jest.Mocked<AuthService>;
 
     snackBar = {
@@ -87,13 +86,13 @@ describe('authInterceptor', () => {
     expect(snackBar.open).toHaveBeenCalledWith('Permission denied', 'Dismiss', expect.objectContaining({ duration: 5000 }));
   });
 
-  it('should attach a fresh Keycloak access token to requests without explicit authorization', async () => {
+  it('should attach the current login revision to requests without explicit authorization', async () => {
     http.get('/api/workspaces').subscribe();
 
     await Promise.resolve();
 
     const req = httpMock.expectOne('/api/workspaces');
-    expect(req.request.headers.get('Authorization')).toBe('Bearer keycloak-token');
+    expect(req.request.headers.get('X-Coding-Box-Revision')).toBe('keycloak-token');
     expect(req.request.headers.get('X-Request-Id')).toMatch(
       /^[a-f0-9-]{32,36}$/i
     );
@@ -109,7 +108,7 @@ describe('authInterceptor', () => {
 
     const req = httpMock.expectOne('/api/export/job');
     expect(req.request.headers.get('Accept')).toBe('application/json');
-    expect(req.request.headers.get('Authorization')).toBe('Bearer keycloak-token');
+    expect(req.request.headers.get('X-Coding-Box-Revision')).toBe('keycloak-token');
     req.flush({});
   });
 
@@ -130,7 +129,7 @@ describe('authInterceptor', () => {
     await Promise.resolve();
     const request = httpMock.expectOne('/api/discussions');
     authService.getSessionGeneration.mockReturnValue(1);
-    authService.getToken.mockReturnValue('new-session-token');
+    authService.getLoginRevision.mockReturnValue('new-session-token');
     request.flush({ code: 'provider-unavailable' }, { status: 503, statusText: 'Service Unavailable' });
     expect(appService.recordAuthProviderFailure).not.toHaveBeenCalled();
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
@@ -149,7 +148,7 @@ describe('authInterceptor', () => {
     http.get('/assets/i18n/de.json').subscribe();
 
     const req = httpMock.expectOne('/assets/i18n/de.json');
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(req.request.headers.has('Authorization')).toBe(false);
     req.flush({});
   });
@@ -158,18 +157,26 @@ describe('authInterceptor', () => {
     http.post('/api/auth/refresh', { refresh_token: 'refresh-token' }).subscribe();
 
     const req = httpMock.expectOne('/api/auth/refresh');
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(req.request.headers.has('Authorization')).toBe(false);
     req.flush({ access_token: 'fresh-token' });
   });
 
+  it('polls public notifications independently of the login handshake', () => {
+    http.get('/api/system-notifications/active').subscribe();
+    const req = httpMock.expectOne('/api/system-notifications/active');
+    expect(authService.getValidSession).not.toHaveBeenCalled();
+    expect(req.request.headers.has('X-Coding-Box-Revision')).toBe(false);
+    req.flush([]);
+  });
+
   it('reads the public legal notice without refreshing an expired session', () => {
-    authService.getValidToken.mockRejectedValue(new AuthRefreshUnavailableError());
+    authService.getValidSession.mockRejectedValue(new AuthRefreshUnavailableError());
     const result = jest.fn();
     http.get('/api/legal-notice').subscribe(result);
 
     const req = httpMock.expectOne('/api/legal-notice');
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(req.request.headers.has('Authorization')).toBe(false);
     expect(req.request.headers.has('X-Request-Id')).toBe(true);
     const notice = { html: '<p>Privacy</p>', isDefault: false };
@@ -182,8 +189,8 @@ describe('authInterceptor', () => {
     await Promise.resolve();
 
     const req = httpMock.expectOne({ method, url: '/api/legal-notice' });
-    expect(authService.getValidToken).toHaveBeenCalledTimes(1);
-    expect(req.request.headers.get('Authorization')).toBe('Bearer keycloak-token');
+    expect(authService.getValidSession).toHaveBeenCalledTimes(1);
+    expect(req.request.headers.get('X-Coding-Box-Revision')).toBe('keycloak-token');
     req.flush({});
   });
 
@@ -193,7 +200,7 @@ describe('authInterceptor', () => {
     }).subscribe();
 
     const req = httpMock.expectOne('/api/scoped');
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(req.request.headers.get('Authorization')).toBe('Bearer scoped-token');
     expect(req.request.headers.get('X-Request-Id')).toMatch(
       /^[a-f0-9-]{32,36}$/i
@@ -217,12 +224,12 @@ describe('authInterceptor', () => {
     const error = jest.fn();
     const complete = jest.fn();
     const finalized = jest.fn();
-    authService.getValidToken.mockRejectedValue(new Error('Token preparation failed'));
+    authService.getValidSession.mockRejectedValue(new Error('Token preparation failed'));
 
     http.get('/api/workspaces').pipe(finalize(finalized)).subscribe({ error, complete });
     if (newerSession) {
       authService.getSessionGeneration.mockReturnValue(1);
-      authService.getToken.mockReturnValue('new-session-token');
+      authService.getLoginRevision.mockReturnValue('new-session-token');
     }
     await Promise.resolve();
 
@@ -238,7 +245,7 @@ describe('authInterceptor', () => {
   it('propagates cancellation when a prepared token no longer belongs to the current session', async () => {
     const error = jest.fn();
     http.get('/api/workspaces').subscribe({ error });
-    authService.getToken.mockReturnValue('new-session-token');
+    authService.getLoginRevision.mockReturnValue('new-session-token');
     await Promise.resolve();
 
     httpMock.expectNone('/api/workspaces');
@@ -249,7 +256,7 @@ describe('authInterceptor', () => {
 
   it('blocks a write without requesting reauthentication when renewal is temporarily unavailable', async () => {
     const error = jest.fn();
-    authService.getValidToken.mockRejectedValue(new AuthRefreshUnavailableError());
+    authService.getValidSession.mockRejectedValue(new AuthRefreshUnavailableError());
     http.post('/api/workspaces', {}).subscribe({ error });
     await Promise.resolve();
     httpMock.expectNone('/api/workspaces');
@@ -257,22 +264,12 @@ describe('authInterceptor', () => {
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
   });
 
-  it('should replace stale stored-token authorization headers with a refreshed access token', async () => {
-    authService.getToken.mockReturnValue('stale-token');
-    authService.getValidToken.mockImplementation(async () => {
-      authService.getToken.mockReturnValue('fresh-token');
-      return 'fresh-token';
-    });
-
-    http.get('/api/workspaces', {
-      headers: new HttpHeaders({ Authorization: 'Bearer stale-token' })
-    }).subscribe();
-
+  it('never sends a browser revision as a bearer token', async () => {
+    http.get('/api/workspaces').subscribe();
     await Promise.resolve();
-
     const req = httpMock.expectOne('/api/workspaces');
-    expect(authService.getValidToken).toHaveBeenCalled();
-    expect(req.request.headers.get('Authorization')).toBe('Bearer fresh-token');
+    expect(req.request.headers.has('Authorization')).toBe(false);
+    expect(req.request.headers.get('X-Coding-Box-Browser')).toBe('1');
     req.flush({});
   });
 
@@ -282,7 +279,7 @@ describe('authInterceptor', () => {
     http.get('/api/workspaces').subscribe();
 
     const req = httpMock.expectOne('/api/workspaces');
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(req.request.headers.has('Authorization')).toBe(false);
     req.flush({});
   });
@@ -329,7 +326,7 @@ describe('authInterceptor', () => {
     await Promise.resolve();
 
     const request = httpMock.expectOne('api/tc_authentication');
-    expect(request.request.headers.get('Authorization')).toBe('Bearer keycloak-token');
+    expect(request.request.headers.get('X-Coding-Box-Revision')).toBe('keycloak-token');
     request.flush({ message: 'Invalid Testcenter credentials' }, {
       status, statusText: 'Testcenter failure'
     });

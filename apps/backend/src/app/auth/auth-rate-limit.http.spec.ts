@@ -6,7 +6,7 @@ import { Test } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthRateLimitModule } from './auth-rate-limit.module';
 import { AUTH_RATE_LIMIT_REDIS } from './auth-rate-limit.storage';
-import { AuthService } from './service/auth.service';
+import { BrowserSessionService } from './service/browser-session.service';
 import { OidcAuthService } from './service/oidc-auth.service';
 import { OAuth2ClientCredentialsService } from './service/oauth2-client-credentials.service';
 import { GlobalHttpExceptionFilter } from '../http/global-http-exception.filter';
@@ -50,7 +50,7 @@ describe('authentication limits over HTTP', () => {
         ],
         controllers: [AuthController, HealthProbeController],
         providers: [
-          { provide: AuthService, useValue: {} },
+          { provide: BrowserSessionService, useValue: { open: jest.fn().mockResolvedValue({ revision: 'new' }) } },
           { provide: OidcAuthService, useValue: { refreshToken } },
           { provide: OAuth2ClientCredentialsService, useValue: {} }
         ]

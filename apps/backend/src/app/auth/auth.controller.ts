@@ -1,5 +1,5 @@
 import {
-  Controller, Post, Logger, HttpCode, HttpStatus, Get, Query, Res, Req, UnauthorizedException, UseGuards
+  Controller, Post, Delete, Header, Headers, Logger, HttpCode, HttpStatus, Get, Query, Res, Req, UnauthorizedException, UseGuards
 } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import {
@@ -9,10 +9,10 @@ import { Response } from 'express';
 import { randomBytes } from 'crypto';
 import { OAuth2ClientCredentialsService, ClientCredentialsTokenResponse } from './service/oauth2-client-credentials.service';
 import {
-  OidcAuthService, type LoginExchange, OidcTokenResponse, OidcUserInfo
+  OidcAuthService, OidcTokenResponse, OidcUserInfo
 } from './service/oidc-auth.service';
-import { AuthService } from './service/auth.service';
-import { CreateUserDto } from '../../../../../api-dto/user/create-user-dto';
+import { assertBrowserRequest, BrowserSessionService } from './service/browser-session.service';
+import type { BrowserSession } from '../../../../../api-dto/browser-session';
 import { normalizeRequestId, type RequestWithRequestId } from '../http/request-id';
 import { AuthFailureException } from './auth-failure.exception';
 import { ValidatedBody } from '../http/validated-body.decorator';
@@ -30,7 +30,7 @@ export class AuthController {
   constructor(
     private readonly oauth2ClientCredentialsService: OAuth2ClientCredentialsService,
     private readonly oidcAuthService: OidcAuthService,
-    private readonly authService: AuthService
+    private readonly sessions: BrowserSessionService
   ) {}
 
   /**
@@ -346,21 +346,6 @@ export class AuthController {
         request?.requestId
       );
 
-      const userInfo = await this.oidcAuthService.getUserInfo(tokenResponse.access_token, request?.requestId);
-
-      const userData: CreateUserDto = {
-        identity: userInfo.sub,
-        username: userInfo.preferred_username,
-        firstName: userInfo.given_name,
-        lastName: userInfo.family_name,
-        email: userInfo.email || '',
-        issuer: this.oidcAuthService.getIssuer(),
-        isAdmin: userInfo.realm_access?.roles?.includes('admin') || false
-      };
-
-      // Store user in database but use OpenID Connect Provider access token directly
-      await this.authService.storeOidcProviderUser(userData);
-
       const redirectUrl = this.resolveAllowedRedirectUrl(finalRedirectUri);
       if (!redirectUrl) {
         this.logger.warn('Refusing to return OIDC tokens for a disallowed redirect URI');
@@ -395,10 +380,11 @@ export class AuthController {
   }
 
   @Post('exchange')
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Exchange a short-lived login code',
-    description: 'Exchanges the one-time login code from the callback redirect for OIDC tokens'
+    description: 'Exchanges the one-time login code from the callback redirect for a server-side session'
   })
   @ApiOkResponse({
     description: 'Successfully exchanged the one-time login code'
@@ -407,8 +393,11 @@ export class AuthController {
     description: 'Invalid or expired login code'
   })
   async exchangeLoginCode(
-    @ValidatedBody('AuthLoginCodeExchangeRequest') exchangeData: RequestBody<'AuthLoginCodeExchangeRequest'>
-  ): Promise<LoginExchange> {
+    @ValidatedBody('AuthLoginCodeExchangeRequest') exchangeData: RequestBody<'AuthLoginCodeExchangeRequest'>,
+    @Req() request: RequestWithRequestId,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<BrowserSession> {
+    assertBrowserRequest(request);
     const tokenResponse = await this.oidcAuthService.consumeTokenExchange(
       exchangeData?.code,
       exchangeData?.browser_verifier
@@ -417,7 +406,36 @@ export class AuthController {
       throw new UnauthorizedException('Invalid or expired login code');
     }
 
-    return tokenResponse;
+    return this.sessions.open(tokenResponse, request, response);
+  }
+
+  @Post('session')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resume or renew the browser session without exposing provider credentials' })
+  async resume(@Req() request: RequestWithRequestId, @Headers('x-previous-login') revision: string): Promise<BrowserSession> {
+    return this.sessions.resume(request, revision, request.get('X-Check-Provider') === '1');
+  }
+
+  @Delete('session')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'End an idle application session while keeping provider SSO independent' })
+  async expireSession(
+    @Req() request: RequestWithRequestId, @Res({ passthrough: true }) response: Response,
+    @Headers('x-previous-login') revision: string
+  ): Promise<void> {
+    await this.sessions.expire(request, response, revision);
+  }
+
+  @Post('session/logout')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Invalidate the browser session and attempt provider logout' })
+  async endSession(
+    @Req() request: RequestWithRequestId, @Res({ passthrough: true }) response: Response,
+    @Headers('x-previous-login') revision: string
+  ): Promise<{ providerLogout: boolean }> {
+    return this.sessions.logout(request, response, revision);
   }
 
   @Post('refresh')

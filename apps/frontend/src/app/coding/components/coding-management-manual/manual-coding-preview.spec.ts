@@ -42,7 +42,7 @@ describe('manual coding preview stream', () => {
       providers: [
         provideHttpClient(), TestPersonCodingService, ManualCodingImportFacade,
         { provide: SERVER_URL, useValue: '/api/' },
-        { provide: AuthService, useValue: { getValidToken: async () => undefined } },
+        { provide: AuthService, useValue: { getValidSession: async () => undefined } },
         { provide: WorkspaceSettingsService, useValue: {} },
         { provide: CodingBackgroundJobsService, useValue: {} },
         { provide: AppService, useValue: { selectedWorkspaceId: 5, selectedWorkspaceId$: new BehaviorSubject(5) } },

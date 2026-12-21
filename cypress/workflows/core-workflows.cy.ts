@@ -1,3 +1,4 @@
+import { activeLogin, sessionHeaders } from '../support/browser-session';
 import { AuditJournalEntryDto } from '../../api-dto/audit-journal/audit-journal.dto';
 
 type WorkflowSetup = {
@@ -47,41 +48,26 @@ describe('required workflows with real Keycloak, PostgreSQL and Redis', () => {
     cy.get('coding-box-home').should('be.visible');
   }
 
-  function currentAccessToken(forceRefresh = false): Cypress.Chainable<string> {
+  function currentSession() {
     return cy.window({ log: false }).then(win => {
-      const token = win.localStorage.getItem('auth_token');
-      const refreshToken = win.localStorage.getItem('refresh_token');
-      expect(typeof token === 'string' && token.length > 0, 'browser access token present').to.equal(true);
-      const payload = JSON.parse(Cypress.Buffer.from(token!.split('.')[1], 'base64').toString('utf8'));
-      if (!forceRefresh && payload.exp * 1000 > Date.now() + 5000) {
-        return cy.wrap(token!, { log: false });
-      }
-      expect(typeof refreshToken === 'string' && refreshToken.length > 0, 'browser refresh token present').to.equal(true);
+      const revision = win.localStorage.getItem(activeLogin);
+      expect(revision).to.be.a('string').and.not.be.empty;
       return cy.request({
-        method: 'POST',
-        url: `${setup.apiUrl}/api/auth/refresh`,
-        body: { refresh_token: refreshToken },
-        log: false
-      }).then(({ status, body }) => {
-        expect(status).to.equal(200);
-        expect(typeof body.access_token === 'string' && body.access_token.length > 0, 'refreshed access token present').to.equal(true);
-        // Do not overwrite a newer refresh completed by the application meanwhile.
-        if (win.localStorage.getItem('refresh_token') === refreshToken) {
-          win.localStorage.setItem('auth_token', body.access_token);
-          if (body.refresh_token) win.localStorage.setItem('refresh_token', body.refresh_token);
-          if (body.id_token) win.localStorage.setItem('id_token', body.id_token);
-        }
-        const current = win.localStorage.getItem('auth_token');
-        expect(typeof current === 'string' && current.length > 0, 'current browser access token present').to.equal(true);
-        return cy.wrap(current!, { log: false });
+        method: 'POST', url: `${setup.apiUrl}/api/auth/session`,
+        headers: { 'Sec-Fetch-Site': 'same-origin', 'X-Coding-Box-Browser': '1', 'X-Previous-Login': revision! },
+        body: {}, log: false
+      }).then(({ body }) => {
+        expect(body.revision).to.equal(revision);
+        expect(body).not.to.have.any.keys('access_token', 'id_token', 'refresh_token');
+        return body;
       });
     });
   }
 
   function apiRequest(route: string, options: Partial<Cypress.RequestOptions> = {}) {
-    return currentAccessToken().then(accessToken => cy.request({
+    return currentSession().then(session => cy.request({
       url: `${setup.apiUrl}/api${route}`,
-      headers: { authorization: `Bearer ${accessToken}` },
+      headers: sessionHeaders(session.revision),
       log: false,
       ...options
     }));
@@ -135,11 +121,11 @@ describe('required workflows with real Keycloak, PostgreSQL and Redis', () => {
 
   it('refreshes the browser session after token expiry without changing the actor', () => {
     login(setup.username);
-    currentAccessToken().then(previous => {
-      const payload = JSON.parse(Cypress.Buffer.from(previous.split('.')[1], 'base64').toString('utf8'));
-      cy.wait(Math.max(0, payload.exp * 1000 - Date.now() + 1000), { log: false });
-      currentAccessToken(true).then(current => {
-        expect(current !== previous, 'access token rotated after expiry').to.equal(true);
+    currentSession().then(previous => {
+      cy.wait(Math.max(0, previous.profile.exp * 1000 - Date.now() + 1000), { log: false });
+      currentSession().then(current => {
+        expect(current.profile.exp).to.be.greaterThan(previous.profile.exp);
+        expect(current.profile.sub).to.equal(previous.profile.sub);
       });
       apiRequest('/auth-data').its('body.userId').should('eq', setup.userId);
     });

@@ -61,6 +61,15 @@ describe('SessionRecoveryService', () => {
     expect(sessionStorage.getItem('other-key')).toBe('keep');
   });
 
+  it('rejects legacy drafts without a known owner and subjects from another issuer', () => {
+    service.saveDraft('legacy', { value: 1 });
+    service.setOwnerId(JSON.stringify(['issuer-one', 'person']));
+    expect(service.consumeDraft('legacy')).toBeNull();
+    service.saveDraft('scoped', { value: 2 });
+    service.setOwnerId(JSON.stringify(['issuer-two', 'person']));
+    expect(service.consumeDraft('scoped')).toBeNull();
+  });
+
   it('should scope drafts to the active owner', () => {
     service.setOwnerId('user-1');
     service.saveDraft('owned', { value: 'draft' });

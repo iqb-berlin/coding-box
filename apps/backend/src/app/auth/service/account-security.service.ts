@@ -63,13 +63,14 @@ export class AccountSecurityService {
     return { authenticators, sessions };
   }
 
-  async endSession(authorization: string, id: string): Promise<void> {
+  async endSession(authorization: string, id: string): Promise<boolean> {
     const sessions = await this.sessions(authorization);
     const target = sessions.find(session => session.id === id);
-    if (!target) return;
+    if (!target) return false;
     if (target.current) {
       throw new ForbiddenException('Use logout to end the current session');
     }
     await this.request(authorization, 'DELETE', `sessions/${encodeURIComponent(id)}`);
+    return true;
   }
 }

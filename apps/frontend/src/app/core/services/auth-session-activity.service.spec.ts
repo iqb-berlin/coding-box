@@ -14,7 +14,8 @@ import { WorkspaceSettingsService } from '../../shared/services/workspace/worksp
 describe('AuthSessionActivityService', () => {
   let service: AuthSessionActivityService;
   let authService: {
-    isLoggedIn: jest.Mock; getValidToken: jest.Mock; getSessionGeneration: jest.Mock; getRefreshToken: jest.Mock;
+    expireIdleSession: jest.Mock;
+    isLoggedIn: jest.Mock; getValidSession: jest.Mock; getSessionGeneration: jest.Mock; getLoginRevision: jest.Mock;
   };
   let appService: {
     selectedWorkspaceId: number;
@@ -39,10 +40,11 @@ describe('AuthSessionActivityService', () => {
 
   beforeEach(() => {
     authService = {
+      expireIdleSession: jest.fn(),
       isLoggedIn: jest.fn().mockReturnValue(true),
-      getValidToken: jest.fn().mockResolvedValue('token'),
+      getValidSession: jest.fn().mockResolvedValue('token'),
       getSessionGeneration: jest.fn().mockReturnValue(0),
-      getRefreshToken: jest.fn().mockReturnValue('refresh-token')
+      getLoginRevision: jest.fn().mockReturnValue('refresh-token')
     };
     selectedWorkspaceIdSubject = new Subject();
     appService = {
@@ -80,12 +82,12 @@ describe('AuthSessionActivityService', () => {
 
   it('does not expire a new session when an older activity refresh is discarded', async () => {
     let finishRefresh!: (token: string | undefined) => void;
-    authService.getValidToken.mockReturnValue(new Promise(resolve => { finishRefresh = resolve; }));
+    authService.getValidSession.mockReturnValue(new Promise(resolve => { finishRefresh = resolve; }));
     service.start();
     appService.sessionExpiryWarning = true;
     window.dispatchEvent(new Event('keydown'));
     authService.getSessionGeneration.mockReturnValue(1);
-    authService.getRefreshToken.mockReturnValue('new-refresh-token');
+    authService.getLoginRevision.mockReturnValue('new-refresh-token');
 
     finishRefresh(undefined);
     await Promise.resolve();
@@ -114,6 +116,7 @@ describe('AuthSessionActivityService', () => {
       service.start();
 
       await jest.advanceTimersByTimeAsync(AUTH_SESSION_IDLE_TIMEOUT_MS);
+      expect(authService.expireIdleSession).toHaveBeenCalledTimes(1);
 
       expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
       expect(appService.setSessionExpiryWarning).toHaveBeenLastCalledWith(false);
@@ -235,7 +238,7 @@ describe('AuthSessionActivityService', () => {
       }));
       await jest.advanceTimersByTimeAsync(0);
 
-      expect(authService.getValidToken).toHaveBeenCalledWith(0);
+      expect(authService.getValidSession).toHaveBeenCalledWith(0);
       expect(appService.sessionExpiryWarning).toBe(false);
       expect(appService.requireReAuthentication).not.toHaveBeenCalled();
       service.stop();
@@ -247,7 +250,7 @@ describe('AuthSessionActivityService', () => {
   it('should expire an invalid OIDC session after activity from another tab', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
     try {
-      authService.getValidToken.mockResolvedValue(undefined);
+      authService.getValidSession.mockResolvedValue(undefined);
       service.start();
       await jest.advanceTimersByTimeAsync(AUTH_SESSION_WARNING_DELAY_MS);
 
@@ -267,12 +270,12 @@ describe('AuthSessionActivityService', () => {
   it('does not expire a session after a temporary refresh failure on user activity', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
     try {
-      authService.getValidToken.mockRejectedValue(new AuthRefreshUnavailableError());
+      authService.getValidSession.mockRejectedValue(new AuthRefreshUnavailableError());
       service.start();
       await jest.advanceTimersByTimeAsync(AUTH_SESSION_WARNING_DELAY_MS);
       window.dispatchEvent(new Event('mousemove'));
       await jest.advanceTimersByTimeAsync(0);
-      expect(authService.getValidToken).toHaveBeenCalled();
+      expect(authService.getValidSession).toHaveBeenCalled();
       expect(appService.requireReAuthentication).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -287,7 +290,7 @@ describe('AuthSessionActivityService', () => {
 
       window.dispatchEvent(new Event('mousemove'));
 
-      expect(authService.getValidToken).toHaveBeenCalledWith(0);
+      expect(authService.getValidSession).toHaveBeenCalledWith(0);
       expect(appService.sessionExpiryWarning).toBe(false);
       service.stop();
     } finally {

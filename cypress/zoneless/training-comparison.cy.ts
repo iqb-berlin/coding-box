@@ -193,7 +193,7 @@ describe('Zoneless training comparison', () => {
     cy.window().then(win => {
       const key = 'training-discussion-active-state';
       win.sessionStorage.setItem(`coding-box-session-recovery:${key}`, JSON.stringify({
-        key, version: 1, createdAt: Date.now(), expiresAt: Date.now() + 60_000,
+        key, version: 1, ownerId: JSON.stringify(['https://issuer.example', 'e2e-user']), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
         data: { workspaceId: 5, trainingId: 7, entries: [
           { responseId: 501, codeValue: '2', score: 4, notes: 'Recovered note' },
           { responseId: 999, codeValue: '1', score: 1, notes: 'Other page' }

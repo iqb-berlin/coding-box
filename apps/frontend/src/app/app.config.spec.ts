@@ -16,18 +16,16 @@ describe('application providers with shared Codebook translations and OIDC', () 
   let http: HttpClient;
   let requests: HttpTestingController;
   let authService: {
-    getToken: jest.Mock;
-    getRefreshToken: jest.Mock;
+    getLoginRevision: jest.Mock;
     getSessionGeneration: jest.Mock;
-    getValidToken: jest.Mock;
+    getValidSession: jest.Mock;
   };
 
   beforeEach(() => {
     authService = {
-      getToken: jest.fn().mockReturnValue('oidc-access-token'),
-      getRefreshToken: jest.fn().mockReturnValue('oidc-refresh-token'),
+      getLoginRevision: jest.fn().mockReturnValue('oidc-access-token'),
       getSessionGeneration: jest.fn().mockReturnValue(0),
-      getValidToken: jest.fn().mockResolvedValue('oidc-access-token')
+      getValidSession: jest.fn().mockResolvedValue('oidc-access-token')
     };
     TestBed.configureTestingModule({
       providers: [
@@ -50,7 +48,7 @@ describe('application providers with shared Codebook translations and OIDC', () 
     const loaded = firstValueFrom(translate.use('de'));
     await loaded;
     requests.expectNone(request => request.url.includes('de.json'));
-    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(authService.getValidSession).not.toHaveBeenCalled();
     expect(translate.instant('home.login')).toBe('Anmelden');
     expect(translate.instant('codebook.export')).toBe('Exportieren');
     expect(translate.instant('codebook.dialogs.cancel')).toBe('Abbrechen');
@@ -60,8 +58,8 @@ describe('application providers with shared Codebook translations and OIDC', () 
     const loaded = firstValueFrom(http.get('api/admin/workspace/42'));
     await Promise.resolve();
     const request = requests.expectOne('api/admin/workspace/42');
-    expect(authService.getValidToken).toHaveBeenCalledTimes(1);
-    expect(request.request.headers.get('Authorization')).toBe('Bearer oidc-access-token');
+    expect(authService.getValidSession).toHaveBeenCalledTimes(1);
+    expect(request.request.headers.get('X-Coding-Box-Revision')).toBe('oidc-access-token');
     expect(request.request.headers.get('X-Request-Id')).toMatch(/^[a-f0-9-]{32,36}$/i);
     request.flush({ id: 42 });
     await expect(loaded).resolves.toEqual({ id: 42 });
@@ -72,8 +70,8 @@ describe('application providers with shared Codebook translations and OIDC', () 
     const loaded = firstValueFrom(service.hasAssignedCodingJobs(42));
     await Promise.resolve();
     const request = requests.expectOne(req => req.url === 'api/wsg-admin/workspace/42/coding-job');
-    expect(request.request.headers.get('Authorization')).toBe('Bearer oidc-access-token');
-    expect(authService.getValidToken).toHaveBeenCalledTimes(1);
+    expect(request.request.headers.get('X-Coding-Box-Revision')).toBe('oidc-access-token');
+    expect(authService.getValidSession).toHaveBeenCalledTimes(1);
     expect(request.request.params.get('assignedTo')).toBe('me');
     expect(request.request.params.get('limit')).toBe('1');
     request.flush({ total, data: [] });
@@ -86,8 +84,8 @@ describe('application providers with shared Codebook translations and OIDC', () 
     const request = requests.expectOne('api/auth/exchange');
     expect(request.request.body).toEqual(body);
     expect(request.request.headers.has('Authorization')).toBe(false);
-    expect(authService.getValidToken).not.toHaveBeenCalled();
-    request.flush({ access_token: 'new-oidc-token' });
-    await expect(loaded).resolves.toEqual({ access_token: 'new-oidc-token' });
+    expect(authService.getValidSession).not.toHaveBeenCalled();
+    request.flush({ revision: 'new-login' });
+    await expect(loaded).resolves.toEqual({ revision: 'new-login' });
   });
 });

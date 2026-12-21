@@ -1,4 +1,4 @@
-import type { AccountActionResult } from '../../../../../../api-dto/account-action';
+export type { BrowserSession as AuthExchangeResponse } from '../../../../../../api-dto/browser-session';
 
 export interface UserProfile {
   id?: string;
@@ -10,6 +10,7 @@ export interface UserProfile {
 
 export interface DecodedToken {
   sub?: string;
+  iss?: string;
   email?: string;
   preferred_username?: string;
   given_name?: string;
@@ -19,13 +20,4 @@ export interface DecodedToken {
   };
   exp?: number;
   iat?: number;
-}
-
-export interface AuthExchangeResponse {
-  accountActionResult?: AccountActionResult;
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-  id_token?: string;
-  refresh_token?: string;
 }
