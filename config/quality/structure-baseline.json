@@ -914,7 +914,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1209
+        "max-lines": 1208
       },
       "functions": {}
     },
@@ -926,7 +926,7 @@
     },
     "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
       "file": {
-        "max-lines": 891
+        "max-lines": 804
       },
       "functions": {}
     }

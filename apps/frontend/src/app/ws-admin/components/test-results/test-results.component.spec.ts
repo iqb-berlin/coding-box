@@ -32,7 +32,7 @@ import { CodingStatisticsService } from '../../../coding/services/coding-statist
 import { TestPersonCodingService } from '../../../coding/services/test-person-coding.service';
 import { VariableAnalysisService } from '../../../shared/services/response/variable-analysis.service';
 import { AppService } from '../../../core/services/app.service';
-import { TestResultService } from '../../../shared/services/test-result/test-result.service';
+import { LogAnomalyDashboardSummary, TestResultService } from '../../../shared/services/test-result/test-result.service';
 import { ValidationTaskStateService } from '../../../shared/services/validation/validation-task-state.service';
 import { UnitsReplayService } from '../../../replay/services/units-replay.service';
 import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
@@ -1008,9 +1008,93 @@ describe('TestResultsComponent', () => {
     );
   });
 
+  it('starts collapsed and keeps the requested log summary across toggles', () => {
+    const service = TestBed.inject(TestResultService);
+    statisticsFacade().setShowTestResultsLogAnomalies(true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const panel = root.querySelector<HTMLDetailsElement>('details.log-quality-card')!;
+    const header = panel.querySelector('summary')!;
+    expect(panel.open).toBe(false);
+    header.click();
+    expect(panel.open).toBe(true);
+    expect(service.getLogAnomalySummary).not.toHaveBeenCalled();
+
+    panel.querySelector<HTMLButtonElement>('.log-quality-note button')!.click();
+    fixture.detectChanges();
+    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1);
+    header.click();
+    expect(panel.open).toBe(false);
+    header.click();
+    expect(panel.querySelector('.log-quality-grid')).not.toBeNull();
+    expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(1);
+
+    jest.mocked(TestBed.inject(WorkspaceSettingsService).getShowTestResultsLogAnomalies)
+      .mockReturnValue(of(true));
+    appService.selectedWorkspaceId = 2;
+    appService.selectedWorkspaceId$.next(2);
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLDetailsElement>('details.log-quality-card')!.open).toBe(false);
+    expect(component.logAnomalySummary()).toBeNull();
+    expect(component.logAnomalySummaryRequested()).toBe(false);
+  });
+
+  it('replaces the previous log verdict during a refresh while the panel stays collapsed', () => {
+    const statistics = statisticsFacade();
+    statistics.setShowTestResultsLogAnomalies(true);
+    statistics.loadLogAnomalySummary();
+    fixture.detectChanges();
+    const panel: HTMLDetailsElement = fixture.nativeElement.querySelector('details.log-quality-card');
+    const header = panel.querySelector('summary')!;
+    const verdict = () => header.querySelector('.log-quality-pill')?.textContent?.trim();
+    expect(verdict()).toBe('unauffällig');
+
+    const refresh = new Subject<LogAnomalyDashboardSummary>();
+    jest.mocked(TestBed.inject(TestResultService).getLogAnomalySummary).mockReturnValueOnce(refresh);
+    statistics.reloadLogAnomalySummaryIfRequested();
+    fixture.detectChanges();
+    expect(panel.open).toBe(false);
+    expect(verdict()).toBe('Läuft...');
+
+    refresh.next({
+      totalBooklets: 1,
+      affectedBooklets: 1,
+      criticalBooklets: 1,
+      warningBooklets: 0,
+      infoBooklets: 0,
+      totalAnomalyRules: 1,
+      totalAnomalyEvents: 1,
+      byCode: { connection_lost: 1 }
+    });
+    refresh.complete();
+    fixture.detectChanges();
+    expect(verdict()).toBe('kritisch');
+    expect(panel.open).toBe(false);
+  });
+
+  it('shows a failed log check in the collapsed header until a retry succeeds', () => {
+    const statistics = statisticsFacade();
+    statistics.setShowTestResultsLogAnomalies(true);
+    statistics.loadLogAnomalySummary();
+    jest.mocked(TestBed.inject(TestResultService).getLogAnomalySummary)
+      .mockReturnValueOnce(throwError(() => new Error('summary failed')));
+    statistics.reloadLogAnomalySummaryIfRequested();
+    fixture.detectChanges();
+    const panel: HTMLDetailsElement = fixture.nativeElement.querySelector('details.log-quality-card');
+    const header = panel.querySelector('summary')!;
+    expect(panel.open).toBe(false);
+    expect(header.textContent).toContain('Fehlgeschlagen');
+
+    header.click();
+    panel.querySelector<HTMLButtonElement>('.log-quality-note button')!.click();
+    fixture.detectChanges();
+    expect(header.textContent).toContain('unauffällig');
+    expect(header.textContent).not.toContain('Fehlgeschlagen');
+  });
+
   it('should hide log quality when disabled by workspace setting', () => {
     expect(component.showTestResultsLogAnomalies()).toBe(false);
-    expect(fixture.nativeElement.textContent).not.toContain('Log-Qualität');
+    expect(fixture.nativeElement.querySelector('.log-quality-card')).toBeNull();
   });
 
   it('should use centralized DERIVE_ERROR tooltip text', () => {

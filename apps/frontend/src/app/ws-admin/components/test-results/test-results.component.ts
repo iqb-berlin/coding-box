@@ -132,7 +132,6 @@ import type { FlatResponseFilters } from './test-results-flat-table.component';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 
 import { utf8ToBase64 } from '../../../shared/utils/common-utils';
-import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
 import { TableToolbarComponent } from '../../../shared/components/table-toolbar/table-toolbar.component';
 import { FeedbackComponent } from '../../../shared/components/feedback/feedback.component';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
@@ -148,7 +147,7 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
-    PageHeaderComponent, TableToolbarComponent, TableRegionComponent, WorkspaceActionsComponent,
+    TableToolbarComponent, TableRegionComponent, WorkspaceActionsComponent,
     FeedbackComponent, LoadingStateComponent, ProgressComponent,
     TestResultsOverviewComponent,
     CommonModule, FormsModule,
@@ -234,6 +233,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   readonly isTableView = signal<boolean>(false);
   readonly quickSearchTableFilters = signal<Partial<FlatResponseFilters> | null>(null);
+  private readonly logQualityPanel = viewChild<ElementRef<HTMLDetailsElement>>('logQualityPanel');
   readonly forceShowLogAnomalyTableColumn = signal(false);
   data: P[] = [];
   readonly booklets = this.details.booklets;
@@ -336,6 +336,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       this.dataSource = new MatTableDataSource<P>([]);
       this.quickSearchTableFilters.set(null);
       this.forceShowLogAnomalyTableColumn.set(false);
+      this.statistics.setShowTestResultsLogAnomalies(false);
+      const panel = this.logQualityPanel()?.nativeElement;
+      if (panel) panel.open = false;
       this.totalRecords.set(0);
       this.isSearching.set(false);
       if (!id) {
@@ -347,7 +350,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       }
       this.createTestResultsList(0, this.pageSize(), '');
       this.loadRegexSearchSetting();
-      this.loadTestResultsLogAnomalySetting();
+      this.statistics.loadTestResultsLogAnomalySetting();
       this.loadCodingStatusAutoRefreshSetting();
       this.loadWorkspaceOverview();
       this.exports.checkExistingExportJobs();
@@ -374,7 +377,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     this.uploadStateService.uploadsFinished$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((wsId: number) => {
       if (wsId === this.appService.selectedWorkspaceId) {
         this.loadWorkspaceOverview();
-        this.reloadLogAnomalySummaryIfRequested();
+        this.statistics.reloadLogAnomalySummaryIfRequested();
         this.refreshCodingFreshnessStatusAfterChange();
         this.createTestResultsList(
           this.pageIndex(),
@@ -398,7 +401,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
         this.imports.updateUploadProgress();
       });
 
-    this.loadTestResultsLogAnomalySetting();
+    this.statistics.loadTestResultsLogAnomalySetting();
     this.loadRegexSearchSetting();
     this.loadCodingStatusAutoRefreshSetting();
     this.createTestResultsList(0, this.pageSize());
@@ -868,8 +871,6 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   private loadWorkspaceOverview(): void { return this.statistics.loadWorkspaceOverview(); }
 
-  private loadTestResultsLogAnomalySetting(): void { return this.statistics.loadTestResultsLogAnomalySetting(); }
-
   private loadRegexSearchSetting(): void { return this.statistics.loadRegexSearchSetting(); }
 
   private loadCodingStatusAutoRefreshSetting(): void { return this.statistics.loadCodingStatusAutoRefreshSetting(); }
@@ -882,15 +883,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     this.loadLogAnomalySummary();
   }
 
-  private reloadLogAnomalySummaryIfRequested(): void { return this.statistics.reloadLogAnomalySummaryIfRequested(); }
-
-  readonly hasLogAnomalySummary = this.summary.hasLogAnomalySummary;
-
   protected readonly logAnomalyAffectedPercent = this.summary.logAnomalyAffectedPercent;
 
   protected get logAnomalyTopCodes(): Array<{ code: string; label: string; count: number }> { return this.summary.logAnomalyTopCodes(); }
-
-  getLogAnomalyCodeLabel(code: string): string { return this.summary.getLogAnomalyCodeLabel(code); }
 
   showLogAnomaliesInTable(): void {
     this.quickSearchTableFilters.set({ logAnomalies: 'any' });
@@ -1030,7 +1025,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   onFlatTableResponseDeleted(): void {
     this.testResultService.invalidateCache(this.appService.selectedWorkspaceId);
     this.loadWorkspaceOverview();
-    this.reloadLogAnomalySummaryIfRequested();
+    this.statistics.reloadLogAnomalySummaryIfRequested();
     this.refreshCodingFreshnessStatusAfterChange();
     this.testPersonCodingService.notifyTestResultsChanged();
   }

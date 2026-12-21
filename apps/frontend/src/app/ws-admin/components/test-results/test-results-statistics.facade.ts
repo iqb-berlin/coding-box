@@ -174,6 +174,7 @@ export class TestResultsStatisticsFacade {
     this.showTestResultsLogAnomaliesState.set(enabled);
 
     if (!enabled) {
+      this.anomalyRequest?.unsubscribe();
       this.logAnomalySummaryState.set(null);
       this.logAnomalySummaryLoadFailedState.set(false);
       this.isLoadingLogAnomalySummaryState.set(false);
