@@ -102,9 +102,9 @@ Für den PostgreSQL-Aufruf müssen `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_U
 `POSTGRES_DB` und gegebenenfalls `PSQL_BIN` ausdrücklich auf einen entbehrlichen Testserver zeigen.
 Der Testbenutzer benötigt `CREATE DATABASE`. Anwendungstests dürfen dafür keine Produktivinstanz verwenden.
 
-Der bestehende Generierungscheck der Autocoder-Engine vergleicht auch eingebettete Paketpfade.
-Die Validierung verwendet deshalb eine eigene lokale Kopie der Lockfile-Abhängigkeiten direkt unter
-`node_modules`. Generierte Engine-Dateien und Paketversionen bleiben unverändert.
+Der damalige Generierungscheck der Autocoder-Engine verglich auch eingebettete Paketpfade.
+Die Validierung verwendete deshalb eine eigene lokale Kopie der Lockfile-Abhängigkeiten direkt unter
+`node_modules`. Seit der [direkten Verwendung von Responses](autocoder-solver-compatibility.md) entfällt dieser Check.
 
 Remote-CI, Veröffentlichung, Deployment und fachliche Abnahme sind getrennte Nachweise. Dieser technische
 Architekturschnitt führt keine fachliche Abnahme durch und hebt bestehende Abnahmen nicht auf.

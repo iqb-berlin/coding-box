@@ -38,7 +38,7 @@ type ValidationProgressReporter = (
 ) => void | Promise<void>;
 
 // Bump this whenever test-file validation semantics or result shape changes.
-export const TEST_FILES_VALIDATION_CACHE_VERSION = 6;
+export const TEST_FILES_VALIDATION_CACHE_VERSION = 7;
 
 @Injectable()
 export class WorkspaceTestFilesValidationService {

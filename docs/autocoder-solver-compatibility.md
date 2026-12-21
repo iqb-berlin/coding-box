@@ -1,62 +1,78 @@
-# SOLVER-Kompatibilität der Kodierbox
+# Automatische Kodierung mit @iqb/responses
 
-Kodierbox verwendet `@iqb/responses` 5.3.1. Validierung, Abhängigkeitsgraph und
-Codebook-Regeltexte verwenden weiterhin das unveränderte installierte Paket.
-Für automatische Kodierung erhält dessen Engine die bisherige SOLVER-Mathematik.
+Die Kodierbox verwendet `CodingSchemeFactory.code` direkt aus `@iqb/responses`.
+Für Validierung, Abhängigkeitsgraph und Kodierung gilt dieselbe installierte
+Paketversion. Die Versionen der Bibliothek und ihrer Abhängigkeiten stehen in
+`package-lock.json`. Es gibt keinen zusätzlichen Generierungsschritt.
 
-## Produktionsweg
+## Verhalten bei einer Neuberechnung
 
-`CodingProcessService.codeAutocoderResponses` übergibt seine kanonisierten Daten
-an `generated/autocoder-compatibility-engine.js`. Diese Datei wird aus dem
-installierten öffentlichen `coding-scheme-factory`-Einstieg von Responses 5.3.1
-mit esbuild erzeugt. Der Engine-Quellcode wird nicht manuell bearbeitet. Nur der
-mathjs-Import wird auf `autocoder-solver-math.ts` umgeleitet.
+Ein Wechsel von Code oder Score kann weitere Ableitungen wie `SUM_SCORE`
+verändern. Die Umstellung selbst schreibt keine gespeicherten Ergebnisse um.
+Vor einer Neuberechnung bestehender Daten sollten die betroffenen Schemata
+und ihre abhängigen Variablen mit den bisherigen Ergebnissen verglichen werden.
 
-Dieser Adapter verwendet eine private mathjs-12.4.3-Instanz mit der bisherigen
-relativen Toleranz 1e-12. Die exakte bisherige Math-Version erhält auch Funktionen
-jenseits von Vergleich und Rundung; nur die neue absolute Toleranz auf null zu
-setzen würde nicht alle Unterschiede zwischen mathjs 12 und 15 ausschließen.
-Die Konfiguration ist wie beim bisherigen Default-Einstieg schreibgeschützt,
-auch in verschachtelten evaluate/parser-Aufrufen. Globale mathjs-Instanzen und
-die normale Responses-Factory werden nicht verändert.
+### SOLVER
 
-Ein NULL-Ergebnis löst vor der Rückgabe der Auswertung einen Fehler aus. Der
-bestehende Fehlerpfad der 5.3.1-Engine ergibt dadurch wie bisher DERIVE_ERROR.
-Die Korrektur wirkt innerhalb des ursprünglichen Ableitungsablaufs: Codeauswahl
-und abhängige SUM_SCORE-/weitere Ableitungen sehen bereits den richtigen Status.
-Es werden keine fertigen Ergebnisse nachträglich umgeschrieben.
+Die frühere [Anpassung für Responses 5.2.0](codebook-solver-compatibility-2026-10-15.md)
+entfällt. Für beide Autocoderläufe gelten die SOLVER-Regeln von Responses.
+Die folgenden Beispiele beziehen sich auf `@iqb/responses` 5.6.0 mit mathjs 15.3.0.
 
-## Nachweise
+| Ausdruck | Eingabe A | Frühere Kodierbox | Jetzt |
+| --- | --- | --- | --- |
+| `ceil(${A})` | `0.000000000000001` | 1 | 0 |
+| `${A} == 0 ? 1 : 0` | `0.000000000000001` | 0 | 1 |
+| `${A} > 0 ? null : ${A}` | 1 | `DERIVE_ERROR` | Eine passende `IS_NULL`-Regel kann einen Code und Score vergeben. |
+| `${A} / 0` | 1 | `DERIVE_ERROR` | `DERIVE_ERROR` |
 
-Drei Service-Regressionen sichern ceil nahe null, Gleichheit nahe null und einen
-NULL-Zweig mit echten Regeln, Alias und Subform. Sie scheiterten vor dem Fix.
-Die unabhängige Vergleichsmatrix prüft 11.760 Paare gegen das veröffentlichte
-Responses 5.2.0: sieben Ableitungsarten, 14 Statuswerte, 14 Wertformen, Aliase,
-Subforms und neun SOLVER-Ausdrücke. Weitere Fälle prüfen bestehende Zielzustände,
-BASE_NO_VALUE, Ableitungsketten, nicht endliche Ergebnisse und Konfigurationsschutz.
+### Mehrfachantworten mit ODER-Regeln
 
-`@iqb/responses-legacy-reference` ist ausschließlich eine Entwicklungsabhängigkeit
-für diese unabhängige Referenz. Das erzeugte Produktionsbundle enthält Engine-Code
-aus Responses 5.3.1, keine 5.2.0-Engine. Die Runtime benötigt das Referenzpaket nicht.
+Responses 5.6.0 prüft die ODER-Verknüpfung für jeden einzelnen Antwortwert.
+Bei `ANY` muss jeder Wert mindestens eine Regel erfüllen. Bei `ANY_OPEN`
+genügt ein einziger Wert, der mindestens eine Regel erfüllt. Die frühere
+Kodierbox verlangte in diesen Beispielen, dass der jeweils geprüfte Wert
+beide Regeln gleichzeitig erfüllt.
 
-## Wartung
+Im Beispiel erhält die Antwort bei einem Treffer Code 1 und Score 1,
+sonst Code 0 und Score 0. Die beiden Regeln lauten „gleich A“ oder „gleich B“.
 
-Nach einem bewusst geprüften Responses- oder Adapter-Update:
+| Einstellung | Antwort | Bedingung | Score bisher | Score jetzt |
+| --- | --- | --- | --- | --- |
+| `ANY` | `["A", "B"]` | Jeder Wert erfüllt mindestens eine Regel. | 0 | 1 |
+| `ANY` | `["A", "C"]` | C erfüllt keine Regel. | 0 | 0 |
+| `ANY_OPEN` | `["A", "C"]` | Ein Treffer genügt. A erfüllt die erste Regel. | 0 | 1 |
+| `ANY_OPEN` | `["C", "B"]` | Der zweite Wert B genügt ebenfalls. | 0 | 1 |
+| `ANY_OPEN` | `["C", "D"]` | Kein Wert erfüllt eine Regel. | 0 | 0 |
+
+Wenn die Antwort die einzige Quelle einer `SUM_SCORE`-Ableitung ist,
+steigt in den drei geänderten Fällen auch die Summe von 0 auf 1.
+
+## Aufgaben der Kodierbox
+
+`AutocoderAdapterService` ordnet öffentliche Aliasse und technische IDs zu,
+übersetzt Variablenverweise in SOLVER-Ausdrücken und vereinheitlicht leere
+Subforms. Er prüft mehrdeutige Zuordnungen vor der Kodierung und ordnet die
+Ergebnisse den gespeicherten Variablen zu.
+
+Die bestehende Exportregel aus [#741](https://github.com/iqb-berlin/coding-box/issues/741)
+bleibt erhalten. Sind bei `SUM_SCORE` alle Quellen derselben Subform vollständig
+kodiert und mit negativen Missing-Codes belegt, bleibt das Ziel nach der
+Kodierung auf `DERIVE_PENDING`. Der Export bestimmt die Missing-Kategorie.
+Das verhindert, dass eine Summe ausschließlich fehlender Werte als reguläre
+Punktzahl gespeichert wird.
+
+## Prüfung bei Paketupdates
+
+Mit Node gemäß `.nvmrc` und den Abhängigkeiten aus `npm ci` ausführen.
 
 ```sh
-node scripts/build-autocoder-compat.mjs
-node scripts/build-autocoder-compat.mjs --check
-npx nx test backend --runInBand
-npx nx build backend
+npm ls @iqb/responses mathjs
+npx nx test backend --runInBand --testPathPatterns='autocoder-adapter.service|coding-process.service|responses-compatibility'
+npx nx build backend --configuration=production
 ```
 
-Der Builder prüft die Responses-Version 5.3.1, mathjs 12.4.3 und genau einen
-umgeleiteten Math-Import. Der Backend-Test baut das Artefakt erneut und vergleicht
-es bytegenau mit der eingecheckten Datei. Änderungen an Paket, Adapter oder
-Generator können somit nicht unbemerkt ein veraltetes Bundle freigeben.
-Der generierte Header dokumentiert Herkunft und Lizenzen. Die Deklaration
-übernimmt den öffentlichen Factory-Vertrag direkt aus Responses.
-
-Frontend und Backend auf dem Entwicklungsrechner getrennt prüfen. Die gemeinsame
-Bibliothek, Studios Schemer/Preview und beide Codebook-Generatoren erhalten diese
-Kodierbox-spezifische Kompatibilität nicht; deren bisheriges Verhalten bleibt bestehen.
+Der Adaptertest vergleicht die Kodierbox mit der öffentlichen Factory und
+prüft zusätzlich konkrete Werte, Status, Codes, Scores und abhängige Summen.
+Der Test des Kodierprozesses prüft die gesonderte Missing-Behandlung.
+Der [lokale Integrationstest](../scripts/e2e/codebook/README.md) vergleicht
+die gespeicherten Ergebnisse mit dem direkten Aufruf derselben Bibliothek.

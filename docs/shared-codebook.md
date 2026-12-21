@@ -2,12 +2,23 @@
 
 ## Paket und Tiptap
 
-Die Kodierbox verwendet aus `@iqb/ngx-coding-components` 5.0.0 die
+Die Kodierbox verwendet aus `@iqb/ngx-coding-components` 5.1.0-dev.3a8edbd8 die
 Einstiegspunkte `codebook-export`, `codebook-models`, `codebook-generator` und
 `translations`. Exportdialog und Generator kommen ohne Tiptap aus. Die
 Bibliothek deklariert Tiptap für ihren Rich-Text-Editor als Peer-Abhängigkeit.
 Deshalb installiert npm Tiptap beim Auflösen der Bibliothek mit. Die Kodierbox
 braucht dafür keinen eigenen Eintrag in der `package.json`.
+
+Das Archiv unter `vendor/` ist ein lokaler Entwicklungsbuild aus
+[3a8edbd8](https://github.com/iqb-berlin/coding-components/commit/3a8edbd847b60c09e8d07f590dce487ea9d3e705).
+Es verwendet Responses 5.6.0 und Coding-Scheme 3.6.0. Für die Auswahl der
+Teilbewertung bei nicht erreichten Antworten muss der Arbeitsbereich auch
+ein passendes Schemer-HTML-Modul verwenden. Der Bibliothekswechsel lässt
+hochgeladene Module unverändert.
+
+Die [automatische Kodierung](autocoder-solver-compatibility.md) verwendet
+`@iqb/responses` direkt. Die folgenden Berichte dokumentieren frühere
+Paketstände und die damals verwendete SOLVER-Anpassung.
 
 ## Paketupdate vom 20.10.2026
 
@@ -36,7 +47,7 @@ sind pixelgleich; die unveränderten alten Studio-Referenzen bleiben abgesehen
 von vereinbarter Kennzeichnung und dokumentierter 18pt-Korrektur erhalten.
 Der geprüfte Tarball ist der nachfolgend bezeichnete aktuelle SOLVER-Paketstand.
 
-## Aktuelle SOLVER-Kompatibilität und Mindestversion
+## Frühere SOLVER-Kompatibilität und Mindestversion
 
 Der [Nachtrag vom 15.10.2026](codebook-solver-compatibility-2026-10-15.md) erhält
 Kodierboxs bisherige SOLVER-Ergebnisse mit Engine-Code aus Responses 5.3.1 und
@@ -91,9 +102,8 @@ ebenfalls `4.1.0`; das Backend-Dockerfile installiert dieses Registry-Paket.
 Die frühere Tarball-Kopie und die lokale Pfadüberschreibung entfallen.
 
 Die Kodierengine verwendet wie Schemer, Validierung und Codebook-Regeltexte
-Responses `5.4.0` mit Coding-Scheme `3.5.0`. Die erzeugte Autocoder-Kopie ist
-reproduzierbar aus diesem Paket gebaut; nur ihr mathjs-Import bleibt auf die
-bestehende SOLVER-Mathematik isoliert. Die beiden neuen Teilantwort-Optionen
+Responses `5.4.0` mit Coding-Scheme `3.5.0`. Die damals erzeugte Autocoder-Kopie
+verwendete eine eigene mathjs-Version für SOLVER. Die beiden neuen Teilantwort-Optionen
 sind über die echte Factory mit und ohne Aktivierung getestet.
 Der Anwendungs- und Persistenzvertrag bleibt bei response-Spezifikation `1.5.1`;
 der Engine-Regressionstest erhält auch den alten Status CODE_SELECTION_PENDING.

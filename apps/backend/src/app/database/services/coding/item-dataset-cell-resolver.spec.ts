@@ -1,6 +1,6 @@
+import { CodingSchemeFactory } from '@iqb/responses';
 import type { VariableCodingData } from '@iqbspecs/coding-scheme';
 import { statusStringToNumber } from '../../utils/response-status-converter';
-import { CodingSchemeFactory } from './generated/autocoder-compatibility-engine';
 import {
   ItemDatasetCellResolver, ItemDatasetColumn, ItemDatasetProfile, type ItemDatasetResponseValue
 } from './item-dataset-cell-resolver';

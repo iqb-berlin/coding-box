@@ -250,7 +250,7 @@ describe('Zoneless replay statistics and codebook export', () => {
       cy.get('@dialog').contains('button', 'Abbrechen').scrollIntoView().should('be.visible');
       cy.get('@dialog').find('ngx-codebook-export mat-header-cell input').should('not.be.disabled');
       cy.get('@dialog').find('ngx-codebook-export mat-header-cell input').check();
-      cy.get('@dialog').should('contain.text', '1 Aufgaben ausgewählt');
+      cy.get('@dialog').should('contain.text', 'Eine Aufgabe ausgewählt');
       cy.get('@dialog').contains('mat-checkbox', 'Allgemeine Hinweise für jede Variable').find('input').uncheck();
       cy.get('@dialog').contains('mat-checkbox', 'Bewertung anzeigen').find('input').uncheck();
       cy.get('@dialog').find('input[type="radio"][value="json"]').check();

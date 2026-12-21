@@ -6,7 +6,7 @@ import { Any, In, Repository } from 'typeorm';
 import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { CodingProcessService } from './coding-process.service';
 import { AutocoderBatchDataService } from './autocoder-batch-data.service';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 import { AutocoderDerivedService } from './autocoder-derived.service';
 import { AutocoderSchemeService } from './autocoder-scheme.service';
 import { AutocoderResponseService } from './autocoder-response.service';
@@ -30,17 +30,13 @@ jest.mock('@iqb/responses', () => ({
   CodingSchemeFactory: {
     code: jest.fn().mockReturnValue([]),
     validate: jest.fn().mockReturnValue([]),
-    getVariableDependencyTree: jest.fn().mockImplementation(
-      variableCodings => jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      ).CodingSchemeFactory.getVariableDependencyTree(variableCodings)
+    getVariableDependencyTree: jest.fn(
+      jest.requireActual<typeof Autocoder>('@iqb/responses').CodingSchemeFactory.getVariableDependencyTree
     )
   }
 }));
 
-jest.mock('./generated/autocoder-compatibility-engine', () => ({
-  CodingSchemeFactory: jest.requireMock('@iqb/responses').CodingSchemeFactory
-}));
+const actualFactory = jest.requireActual<typeof Autocoder>('@iqb/responses').CodingSchemeFactory;
 
 jest.mock('cheerio', () => ({
   load: jest.fn().mockImplementation(() => (selector: string) => ({
@@ -52,7 +48,7 @@ jest.mock('cheerio', () => ({
 
 describe('CodingProcessService', () => {
   let service: CodingProcessService;
-  let engine: AutocoderEngineService;
+  let adapter: AutocoderAdapterService;
   let derived: AutocoderDerivedService;
   let schemes: AutocoderSchemeService;
   let responseService: AutocoderResponseService;
@@ -272,7 +268,7 @@ describe('CodingProcessService', () => {
       providers: [
         CodingProcessService,
         AutocoderBatchDataService,
-        AutocoderEngineService,
+        AutocoderAdapterService,
         AutocoderDerivedService,
         AutocoderSchemeService,
         AutocoderResponseService,
@@ -320,7 +316,7 @@ describe('CodingProcessService', () => {
     }).compile();
 
     service = module.get<CodingProcessService>(CodingProcessService);
-    engine = module.get(AutocoderEngineService);
+    adapter = module.get(AutocoderAdapterService);
     derived = module.get(AutocoderDerivedService);
     schemes = module.get(AutocoderSchemeService);
     responseService = module.get(AutocoderResponseService);
@@ -540,11 +536,8 @@ describe('CodingProcessService', () => {
         }
       ]
     ) => {
-      const actualAutocoder = jest.requireActual<
-      typeof import('./generated/autocoder-compatibility-engine')
-      >('./generated/autocoder-compatibility-engine');
       (Autocoder.CodingSchemeFactory.code as jest.Mock).mockImplementation(
-        actualAutocoder.CodingSchemeFactory.code
+        actualFactory.code
       );
       mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(
         new Map([[
@@ -3082,20 +3075,17 @@ describe('CodingProcessService', () => {
       ])).toThrow('Autocoder produced multiple updates for generated:1:03:');
     });
 
-    it('preserves legacy pending selection and Code 0 through the real current engine', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
+    it('preserves legacy pending selection and Code 0 through the Responses adapter', () => {
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: Array<Record<string, unknown>>,
             variableCodings: VariableCodingData[]
           ) => Array<Record<string, unknown>>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const input = {
         id: 'public-alias',
         subform: 'part-a',
@@ -3121,63 +3111,9 @@ describe('CodingProcessService', () => {
       expect(input.codes).toEqual([{ id: 0, parameter: 'legacy selection' }]);
     });
 
-    it.each([
-      ['ceil near zero', 1e-15, `ceil(${solverReference('A')})`, 'CODING_COMPLETE', 1, 1],
-      ['equality near zero', 1e-15, `${solverReference('A')} == 0 ? 1 : 0`, 'CODING_COMPLETE', 0, 0],
-      ['null branch', 1, `${solverReference('A')} > 0 ? null : ${solverReference('A')}`, 'DERIVE_ERROR', undefined, undefined]
-    ])('preserves legacy SOLVER %s through alias routing and coding', (
-      _name, value, expression, status, code, score
-    ) => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
-      (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
-      const codeResponses = (
-        engine as unknown as {
-          codeAutocoderResponses: (
-            responses: Array<Record<string, unknown>>,
-            variableCodings: VariableCodingData[]
-          ) => Array<Record<string, unknown>>;
-        }
-      ).codeAutocoderResponses.bind(engine);
-      const result = codeResponses([{
-        id: 'A', value, status: 'VALUE_CHANGED', subform: 'part-a'
-      }], [
-        {
-          id: 'source', alias: 'A', sourceType: 'BASE', codes: []
-        },
-        {
-          id: 'derived',
-          alias: 'D',
-          sourceType: 'SOLVER',
-          deriveSources: ['source'],
-          sourceParameters: { processing: [], solverExpression: String(expression) },
-          codes: [
-            {
-              id: 9, type: 'FULL_CREDIT', score: 9, ruleSets: [{ rules: [{ method: 'IS_NULL' }] }]
-            },
-            ...[0, 1].map(id => ({
-              id,
-              type: 'FULL_CREDIT' as const,
-              score: id,
-              ruleSets: [{ rules: [{ method: 'NUMERIC_MATCH' as const, parameters: [String(id)] }] }]
-            }))
-          ]
-        }
-      ]);
-      expect(result.find(response => response.id === 'D')).toEqual({
-        id: 'D',
-        value: status === 'DERIVE_ERROR' ? null : code,
-        status,
-        subform: 'part-a',
-        ...(code === undefined ? {} : { code, score })
-      });
-    });
-
     it('rejects genuinely duplicate output aliases before coding', () => {
       const createNamespace = (
-        engine as unknown as {
+        adapter as unknown as {
           createAutocoderNamespace: (
             variableCodings: Array<{
               id: string;
@@ -3186,7 +3122,7 @@ describe('CodingProcessService', () => {
             }>
           ) => unknown;
         }
-      ).createAutocoderNamespace.bind(engine);
+      ).createAutocoderNamespace.bind(adapter);
 
       expect(() => createNamespace([
         { id: 'technical-a', alias: 'DUPLICATE', sourceType: 'BASE' },
@@ -3197,12 +3133,12 @@ describe('CodingProcessService', () => {
 
     it('rewrites solver alias references to the canonical technical namespace', () => {
       const createNamespace = (
-        engine as unknown as {
+        adapter as unknown as {
           createAutocoderNamespace: (
             variableCodings: VariableCodingData[]
           ) => { variableCodings: VariableCodingData[] };
         }
-      ).createAutocoderNamespace.bind(engine);
+      ).createAutocoderNamespace.bind(adapter);
       const namespace = createNamespace([
         {
           id: 'text-field_1',
@@ -3236,19 +3172,16 @@ describe('CodingProcessService', () => {
     });
 
     it('codes solver expressions after canonical namespace routing', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: Array<Record<string, unknown>>,
             variableCodings: VariableCodingData[]
           ) => Array<Record<string, unknown>>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const variableCodings: VariableCodingData[] = [
         {
           id: 'text-field_1',
@@ -3331,19 +3264,16 @@ describe('CodingProcessService', () => {
         }
       }
     ])('$caseName for SUM_SCORE', ({ sourceTuples, expected }) => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: Array<Record<string, unknown>>,
             variableCodings: VariableCodingData[]
           ) => Array<Record<string, unknown>>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const variableCodings: VariableCodingData[] = [
         { id: '11a', sourceType: 'BASE' },
         { id: '11b', sourceType: 'BASE' },
@@ -3438,10 +3368,10 @@ describe('CodingProcessService', () => {
       ]
     ])('rejects unsafe BASE_NO_VALUE shadowing with %s', (_case, codings) => {
       const createNamespace = (
-        engine as unknown as {
+        adapter as unknown as {
           createAutocoderNamespace: (variableCodings: object[]) => unknown;
         }
-      ).createAutocoderNamespace.bind(engine);
+      ).createAutocoderNamespace.bind(adapter);
 
       expect(() => createNamespace(codings)).toThrow(
         'duplicate output alias "01"'
@@ -3578,7 +3508,7 @@ describe('CodingProcessService', () => {
       'rejects $description',
       ({ storedIds, generatedIds = storedIds, expectedEvidence }) => {
         const codeResponses = (
-          engine as unknown as {
+          adapter as unknown as {
             codeAutocoderResponses: (
               responses: Array<{
                 id: string;
@@ -3598,7 +3528,7 @@ describe('CodingProcessService', () => {
               }>
             ) => unknown;
           }
-        ).codeAutocoderResponses.bind(engine);
+        ).codeAutocoderResponses.bind(adapter);
         const responses = storedIds.map(id => ({
           id,
           value: `${id}-value`,
@@ -3626,7 +3556,7 @@ describe('CodingProcessService', () => {
 
     it('accepts a lone ambiguous generated UNSET placeholder', () => {
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: Array<{
               id: string;
@@ -3648,7 +3578,7 @@ describe('CodingProcessService', () => {
             }>
           ) => unknown;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       (Autocoder.CodingSchemeFactory.code as jest.Mock).mockReturnValueOnce([]);
 
       expect(() => codeResponses([
@@ -3683,13 +3613,10 @@ describe('CodingProcessService', () => {
     });
 
     it('keeps a real response status instead of an alias-chain placeholder', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: Array<{
               id: string;
@@ -3711,7 +3638,7 @@ describe('CodingProcessService', () => {
             subform?: string;
           }>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
 
       const results = codeResponses([
         {
@@ -3755,13 +3682,10 @@ describe('CodingProcessService', () => {
     });
 
     it('accepts generated output aliases from a previous run', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.validate as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.validate);
+        .mockImplementationOnce(actualFactory.validate);
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const response06 = createMockResponse(6235425, 1, '06', '');
       const response07 = createMockResponse(6235421, 1, '07', '');
       const response08 = createMockResponse(6235424, 1, '08', '');
@@ -3887,13 +3811,10 @@ describe('CodingProcessService', () => {
     });
 
     it('resolves the supported base-to-derived shadow without first-wins behavior', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.validate as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.validate);
+        .mockImplementationOnce(actualFactory.validate);
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementationOnce(actualFactory.code);
       const importedTarget = createMockResponse(379724, 1, '_01');
       importedTarget.subform = undefined;
       const sourceResponse = createMockResponse(379725, 1, 'source');
@@ -3976,11 +3897,8 @@ describe('CodingProcessService', () => {
     });
 
     it('updates the existing MMB102 target through its BASE_NO_VALUE shadow', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementation(actualFactory.code);
       const importedTarget = createMockResponse(6100, 1, '01', '', 7);
       importedTarget.status_v1 = 7;
       const sourceResponses = ['01a', '01b', '01c', '01d']
@@ -4087,13 +4005,10 @@ describe('CodingProcessService', () => {
     });
 
     it('accepts a run-1-generated MMB102 target through its BASE_NO_VALUE shadow', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementation(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[],
@@ -4105,7 +4020,7 @@ describe('CodingProcessService', () => {
             score?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const variableCodings = [
         { id: '01a', sourceType: 'BASE' },
         {
@@ -4169,13 +4084,10 @@ describe('CodingProcessService', () => {
     });
 
     it('keeps partial MMB102 sources invalid without leaking the structural target', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementation(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[]
@@ -4186,7 +4098,7 @@ describe('CodingProcessService', () => {
             score?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const variableCodings = [
         ...['01a', '01b', '01c', '01d'].map(id => ({
           id,
@@ -4240,13 +4152,10 @@ describe('CodingProcessService', () => {
     });
 
     it('derives MZV005 item 02 only from its own source pair', () => {
-      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
-        './generated/autocoder-compatibility-engine'
-      );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
-        .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
+        .mockImplementation(actualFactory.code);
       const codeResponses = (
-        engine as unknown as {
+        adapter as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[]
@@ -4257,7 +4166,7 @@ describe('CodingProcessService', () => {
             code?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(engine);
+      ).codeAutocoderResponses.bind(adapter);
       const derivedCoding = (
         id: string,
         alias: string,

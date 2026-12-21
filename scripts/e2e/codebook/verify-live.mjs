@@ -6,7 +6,7 @@ import pg from 'pg';
 import { Queue } from 'bullmq';
 import AdmZip from 'adm-zip';
 import { load } from 'cheerio';
-import { CodingSchemeFactory as Reference } from '@iqb/responses-legacy-reference';
+import { CodingSchemeFactory } from '@iqb/responses';
 import { hashFrontendArtifact } from '../../qa/hash-frontend-artifact.mjs';
 import { loadStudioReference, normalizedDocx } from './studio-reference.mjs';
 import { prepareProofDirectory } from './proof-directory.mjs';
@@ -70,12 +70,20 @@ const statuses = ['UNSET','NOT_REACHED','DISPLAYED','VALUE_CHANGED','DERIVE_ERRO
 await db.connect();
 try {
   const schema = await db.query('SELECT count(*)::int AS n FROM databasechangelog');
-  assert.equal(schema.rows[0].n, 163);
+  const changelog = await readFile('database/changelog/coding-box.changelog-root.xml', 'utf8');
+  let expectedMigrations = 0;
+  for (const [, file] of changelog.matchAll(/<include file="([^"]+)"/g)) {
+    const sql = await readFile(`database/changelog/${file}`, 'utf8');
+    expectedMigrations += (sql.match(/^-- changeset /gm) ?? []).length;
+  }
+  assert(expectedMigrations > 0);
+  assert.equal(schema.rows[0].n, expectedMigrations, 'Apply the current Liquibase changelog before running the fixture');
   report.migrations = schema.rows[0].n;
   report.backendArtifactSha256 = createHash('sha256').update(await readFile('dist/apps/backend/main.mjs')).digest('hex');
   report.frontendArtifactSha256 = await hashFrontendArtifact('dist/apps/frontend');
   report.runnerSha256 = createHash('sha256').update(await readFile('scripts/e2e/codebook/verify-live.mjs')).digest('hex');
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+  report.responsesVersion = lock.packages['node_modules/@iqb/responses'].version;
   const codebookPackage = lock.packages['node_modules/@iqb/ngx-coding-components'];
   report.packageVersion = codebookPackage.version;
   report.packageIntegrity = codebookPackage.integrity;
@@ -160,9 +168,9 @@ try {
   const info = await insert('bookletinfo', { name: `Proof ${workspace}`, size: 0 });
   const booklet = await insert('booklet', { infoid: info, personid: person });
   const cases = [
-    ['ceil', '0.000000000000001', 'ceil(${A})', 'CODING_COMPLETE', 1],
-    ['equality', '0.000000000000001', '${A} == 0 ? 1 : 0', 'CODING_COMPLETE', 0],
-    ['null', '1', '${A} > 0 ? null : ${A}', 'DERIVE_ERROR', null],
+    ['ceil', '0.000000000000001', 'ceil(${A})', 'CODING_COMPLETE', 0],
+    ['equality', '0.000000000000001', '${A} == 0 ? 1 : 0', 'CODING_COMPLETE', 1],
+    ['null', '1', '${A} > 0 ? null : ${A}', 'CODING_COMPLETE', 9],
     ['infinity', '1', '${A}/0', 'DERIVE_ERROR', null],
     ['config', '1', 'config({epsilon: 1})', 'DERIVE_ERROR', null],
     ['exponent-string', '1e-15', 'ceil(${A})', 'DERIVE_ERROR', null]
@@ -180,11 +188,47 @@ try {
     await file(unitName, 'Unit', `<Unit><Metadata><Id>${unitName}</Id></Metadata><CodingSchemeRef>${unitName}.VOCS</CodingSchemeRef><BaseVariables><Variable id="source" alias="A" type="number" multiple="false" nullable="false" /></BaseVariables></Unit>`);
     const unit = await insert('unit', { bookletid: booklet, name: unitName, alias: unitName });
     await insert('response', { unitid: unit, variableid: 'A', status: 3, value: String(value), subform: 'part-a' });
-    const reference = Reference.code([{ id: 'A', value, status: 'VALUE_CHANGED', subform: 'part-a' }], structuredClone(variableCodings));
+    const reference = CodingSchemeFactory.code([{ id: 'A', value, status: 'VALUE_CHANGED', subform: 'part-a' }], structuredClone(variableCodings));
     const derived = reference.find(r => r.id === 'D');
     assert.equal(derived.status, status, name);
     assert.equal(derived.code ?? null, code, name);
     expectedRows.push({ unit, name, reference });
+  }
+  {
+    const name = 'PARTIAL-NOT-REACHED';
+    const match = (id, value) => ({
+      id, type: 'FULL_CREDIT', score: id, ruleSets: [{ rules: [{ method: 'MATCH', parameters: [value] }] }]
+    });
+    const variableCodings = [
+      { ...baseCoding('first', 'A'), codes: [match(2, 'yes')] },
+      { ...baseCoding('second', 'B'), codes: [match(1, 'yes')] },
+      {
+        ...baseCoding('combined', 'D'),
+        sourceType: 'CONCAT_CODE',
+        deriveSources: ['first', 'second'],
+        sourceParameters: { processing: ['TAKE_NOT_REACHED_AS_ZERO_IF_PARTIAL'] },
+        codes: [match(3, '2_x')]
+      }
+    ];
+    await file(name + '.VOCS', 'Resource', JSON.stringify({ version: '3.6', variableCodings }));
+    const variablesXml = variableCodings.slice(0, 2).map(v =>
+      `<Variable id="${v.id}" alias="${v.alias}" type="string" multiple="false" nullable="true" />`).join('');
+    await file(name, 'Unit', `<Unit><Metadata><Id>${name}</Id></Metadata><CodingSchemeRef>${name}.VOCS</CodingSchemeRef><BaseVariables>${variablesXml}</BaseVariables></Unit>`);
+    const unit = await insert('unit', { bookletid: booklet, name, alias: name });
+    const input = [
+      { id: 'A', value: 'yes', status: 'VALUE_CHANGED', subform: 'part-a' },
+      { id: 'B', value: '', status: 'NOT_REACHED', subform: 'part-a' }
+    ];
+    for (const { id, value, status, subform } of input) {
+      await insert('response', { unitid: unit, variableid: id, status: statuses.indexOf(status), value, subform });
+    }
+    const reference = CodingSchemeFactory.code(input, variableCodings);
+    assert.equal(reference.find(r => r.id === 'B').status, 'NOT_REACHED');
+    const combined = reference.find(r => r.id === 'D');
+    assert.equal(combined.value, '2_x');
+    assert.equal(combined.code, 3);
+    assert.equal(combined.score, 3);
+    expectedRows.push({ unit, name, reference, sourceIds: ['A', 'B'] });
   }
   const badName = 'SOLVER-INVALID-NAMESPACE';
   const badCodings = [baseCoding('source', 'A'), { ...baseCoding('duplicate', 'A'), sourceType: 'COPY_VALUE', deriveSources: ['source'] }];
@@ -198,17 +242,18 @@ try {
   await db.query('UPDATE persons SET "group" = $1 WHERE id = $2', [String(badPerson), person]);
   const started = await json(`/admin/workspace/${workspace}/coding`, { selection: { groupNames: [String(badPerson)] }, autoCoderRun: 1 });
   const proof = await finishJob('test-person-coding', started.jobId, `/admin/workspace/${workspace}/coding/job/${started.jobId}`);
-  for (const { unit, name, reference } of expectedRows) {
+  for (const { unit, name, reference, sourceIds = ['A'] } of expectedRows) {
     const { rows } = await db.query('SELECT variableid,value,subform,status_v1,code_v1,score_v1,is_autocoder_generated FROM response WHERE unitid=$1 ORDER BY variableid', [unit]);
     assert.equal(rows.length, reference.length, name);
     for (const expected of reference) {
       const actual = rows.find(r => r.variableid === expected.id);
       assert(actual, `${name}: ${expected.id}`);
+      assert.equal(actual.value, String(expected.value ?? ''), `${name}/${expected.id}: stored value`);
       assert.equal(actual.status_v1, statuses.indexOf(expected.status), `${name}/${expected.id}: status`);
       assert.equal(actual.code_v1 === null ? null : Number(actual.code_v1), expected.code ?? null, `${name}/${expected.id}: code`);
       assert.equal(actual.score_v1 === null ? null : Number(actual.score_v1), expected.score ?? null, `${name}/${expected.id}: score`);
       assert.equal(actual.subform, expected.subform);
-      if (expected.id !== 'A') assert(actual.is_autocoder_generated);
+      if (!sourceIds.includes(expected.id)) assert(actual.is_autocoder_generated);
     }
     report.autocoder.push({ name, unit, reference, persisted: rows });
   }
@@ -222,7 +267,7 @@ try {
   report.failedAutocoder.persistenceUnchanged = true;
   report.passed = true;
   await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify({ passed: true, exports: report.exports.length, solverCases: report.autocoder.length, output }));
+  console.log(JSON.stringify({ passed: true, exports: report.exports.length, solverCases: cases.length, autocoderCases: report.autocoder.length, output }));
 } catch (error) {
   report.passed = false;
   report.error = error.stack;

@@ -11,7 +11,7 @@ import { RuntimeConfigService } from '../../../config/runtime-config.service';
 import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 import { applyAutocoderSchemaValidationMode } from './autocoder-schema-validation.util';
 import { AutocoderNamespace } from './coding-process.types';
-import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderAdapterService } from './autocoder-adapter.service';
 import { getUnitFileId, normalizeVariableId } from './autocoder-response.util';
 
 /** Owns workspace-scoped file caches, scheme lookup and schema validation. */
@@ -25,7 +25,7 @@ export class AutocoderSchemeService {
     @Inject(WORKSPACE_FILE_METADATA_READER)
     private readonly workspaceFilesService: WorkspaceFileMetadataReader,
     private readonly runtimeConfigService: RuntimeConfigService,
-    private readonly engine: AutocoderEngineService
+    private readonly adapter: AutocoderAdapterService
   ) {}
 
   private codingSchemeCache: Map<
@@ -198,7 +198,7 @@ export class AutocoderSchemeService {
       [];
     let namespace: AutocoderNamespace;
     try {
-      namespace = this.engine.createAutocoderNamespace(
+      namespace = this.adapter.createAutocoderNamespace(
         scheme.variableCodings || []
       );
     } catch (error) {
