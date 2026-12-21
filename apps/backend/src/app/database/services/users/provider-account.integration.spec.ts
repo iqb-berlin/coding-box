@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ExecutionContext } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { AdminGuard } from '../../../admin/admin.guard';
+import { AuthService } from '../../../auth/service/auth.service';
 import User from '../../entities/user.entity';
 import { UsersService } from './users.service';
 
@@ -82,5 +84,25 @@ withPostgres('OIDC identity and role synchronization in PostgreSQL', () => {
     await expect(service.getUserIsAdmin(id)).resolves.toBe(true);
     await service.revokeSessions(id);
     expect(await repository.findOneByOrFail({ id })).toMatchObject({ sessionVersion: 1, providerAdminUntil: null });
+  });
+
+  it('expires inherited privileges at five minutes for an active session and retains local privileges', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const user = { ...profile, identity: 'deadline', username: 'deadline' };
+    const id = await service.createOidcProviderUser(user, { issuedAt: now, admin: true, expiresAt: now + 3600 });
+    const guard = new AdminGuard(new AuthService(service, {} as never, {} as never, {} as never), service);
+    const principal = { id, userId: id, isAdmin: true };
+    const context = { switchToHttp: () => ({ getRequest: () => ({ user: principal }) }) } as unknown as ExecutionContext;
+    const time = jest.spyOn(Date, 'now');
+    try {
+      time.mockReturnValue((now + 300) * 1000 - 1);
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      time.mockReturnValue((now + 300) * 1000);
+      await expect(guard.canActivate(context)).rejects.toThrow('Admin privileges required');
+      await repository.update(id, { isAdmin: true });
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+    } finally {
+      time.mockRestore();
+    }
   });
 });
