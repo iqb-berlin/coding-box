@@ -233,7 +233,19 @@ describe('real Keycloak coding session', () => {
     cy.window().then(win => {
       refreshBeforeOutage = win.localStorage.getItem(activeLogin);
     });
-    cy.intercept('POST', '**/api/auth/session').as('providerOutage');
+    // Let the first request fail against the paused provider. A focus event or
+    // pending save may start a retry before Cypress can click the button.
+    let release!: () => void;
+    const retry = new Cypress.Promise<void>(resolve => { release = resolve; });
+    let firstCheck = true;
+    cy.intercept('POST', '**/api/auth/session', req => {
+      if (firstCheck) {
+        firstCheck = false;
+        req.continue();
+        return;
+      }
+      return retry.then(() => { req.continue(); });
+    }).as('providerOutage');
     cy.window().then(win => win.dispatchEvent(new Event('focus')));
     cy.get('coding-box-code-selector textarea').clear().type('Provider outage draft');
     cy.wait('@providerOutage').then(({ response }) => {
@@ -249,6 +261,7 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-code-selector textarea').should('have.value', 'Provider outage draft');
     cy.task('coding:set-provider-available', true, { log: false });
     cy.get('.auth-refresh-unavailable button').click();
+    cy.then(release);
     cy.wait('@outageNote').its('response.statusCode').should('eq', 201);
     cy.get('.auth-refresh-unavailable').should('not.exist');
     cy.reload();
