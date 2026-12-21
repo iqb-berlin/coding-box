@@ -118,7 +118,11 @@
     <summary class="log-quality-header">
       <mat-icon aria-hidden="true">expand_more</mat-icon>
       <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
-      @if (logAnomalySummaryValue; as summary) {
+      @if (isLoadingLogAnomalySummary()) {
+      <span class="log-quality-pill">{{ 'ui-text.test-results.running' | translate }}</span>
+      } @else if (logAnomalySummaryLoadFailed()) {
+      <span class="log-quality-pill warning">{{ 'status-failed' | translate }}</span>
+      } @else if (logAnomalySummaryValue; as summary) {
       <span
         class="log-quality-pill"
         [class.critical]="summary.criticalBooklets > 0"
